@@ -1,0 +1,749 @@
+mod dashboard;
+mod dialogs;
+mod permissions;
+mod style;
+
+use crate::{
+    files,
+    server::Server,
+    state::{self, Account, Config, Mode, Password, Share, Shared, now},
+};
+use eframe::egui::*;
+use egui_phosphor::regular as ic;
+use std::{
+    net::{Ipv4Addr, SocketAddr},
+    path::PathBuf,
+    time::{Duration, Instant},
+};
+use style::*;
+use tray_icon::{
+    TrayIcon, TrayIconBuilder, TrayIconEvent,
+    menu::{Menu, MenuEvent, MenuItem},
+};
+
+enum Dialog {
+    Edit(Form),
+    Link(Option<String>, Box<qrcodegen::QrCode>),
+    Network(Ipv4Addr, String, Vec<Ipv4Addr>),
+    Remove(String),
+}
+struct Form {
+    id: Option<String>,
+    name: String,
+    paths: Vec<PathBuf>,
+    mode: Mode,
+    expiry: Option<u64>,
+    password: String,
+    clear_password: bool,
+    max_mb: String,
+    directory: bool,
+    named: bool,
+    listed: Option<bool>,
+    users: Vec<UserRow>,
+}
+#[derive(Default)]
+struct UserRow {
+    name: String,
+    password: String,
+    saved: Option<Password>,
+    writable: bool,
+}
+impl Form {
+    fn on_home(&self, old: Option<&Share>) -> bool {
+        self.directory
+            && self.named
+            && self.listed.unwrap_or(
+                self.mode != Mode::Private
+                    && self.password.is_empty()
+                    && (self.clear_password || old.is_none_or(|s| s.password.is_none())),
+            )
+    }
+
+    fn accounts(&self) -> Result<Vec<Account>, String> {
+        if self.mode == Mode::Private && self.users.is_empty() {
+            return Err("关闭访客访问前，请至少添加一个用户。".into());
+        }
+        let mut seen = std::collections::HashSet::new();
+        let mut accounts = Vec::new();
+        for (i, row) in self.users.iter().enumerate() {
+            let name = row.name.trim();
+            if name.is_empty()
+                || name.chars().any(char::is_control)
+                || name.chars().count() > 32
+                || name == "访客"
+            {
+                return Err(format!(
+                    "请填写第 {} 行的用户名，限 32 个字符，不能使用“访客”。",
+                    i + 1
+                ));
+            }
+            if !seen.insert(name.to_lowercase()) {
+                return Err(format!("用户名“{name}”重复了。"));
+            }
+            let password = if row.password.is_empty() {
+                row.saved
+                    .clone()
+                    .ok_or_else(|| format!("请为“{name}”设置登录密码。"))?
+            } else {
+                if row.password.trim().chars().count() < 6 {
+                    return Err(format!("用户“{name}”的密码至少需要 6 个字符。"));
+                }
+                Password::new(&row.password)
+            };
+            accounts.push(Account {
+                name: name.into(),
+                writable: row.writable,
+                password,
+            });
+        }
+        Ok(accounts)
+    }
+}
+
+pub struct Desktop {
+    db: Shared,
+    rt: tokio::runtime::Runtime,
+    server: Option<Server>,
+    tray: Option<TrayIcon>,
+    notice: Option<(String, Instant)>,
+    error: String,
+    dialog: Option<Dialog>,
+    logo: TextureHandle,
+    history: bool,
+    filter: u8,
+}
+
+fn tray(ctx: &Context) -> Option<TrayIcon> {
+    let menu = Menu::new();
+    let show = MenuItem::with_id("show", "打开 RustShare", true, None);
+    let quit = MenuItem::with_id("exit", "停止服务并退出", true, None);
+    menu.append_items(&[&show, &quit]).ok()?;
+    let icon = tray_icon::Icon::from_rgba(crate::MARK.to_vec(), 64, 64).ok()?;
+    let tray = TrayIconBuilder::new()
+        .with_icon(icon)
+        .with_tooltip("RustShare · 双击打开")
+        .with_menu_on_left_click(false)
+        .with_menu(Box::new(menu))
+        .build()
+        .ok()?;
+    let context = ctx.clone();
+    let restore = move || {
+        context.send_viewport_cmd(ViewportCommand::Visible(true));
+        context.send_viewport_cmd(ViewportCommand::Minimized(false));
+        context.send_viewport_cmd(ViewportCommand::Focus);
+        context.request_repaint();
+    };
+    let ctx = ctx.clone();
+    let res = restore.clone();
+    MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
+        if event.id.0 == "exit" {
+            ctx.send_viewport_cmd(ViewportCommand::Close)
+        }
+        if event.id.0 == "show" {
+            res()
+        }
+    }));
+    TrayIconEvent::set_event_handler(Some(move |e| {
+        if matches!(e, TrayIconEvent::DoubleClick { .. }) {
+            restore()
+        }
+    }));
+    Some(tray)
+}
+
+impl Desktop {
+    pub fn new(ctx: &Context, db: Shared, rt: tokio::runtime::Runtime) -> Self {
+        style::init(ctx);
+        let logo = ctx.load_texture(
+            "logo",
+            ColorImage::from_rgba_unmultiplied([64, 64], crate::MARK),
+            TextureOptions::LINEAR,
+        );
+        let mut app = Self {
+            db,
+            rt,
+            server: None,
+            tray: if cfg!(test) { None } else { tray(ctx) },
+            logo,
+            history: false,
+            filter: 0,
+            notice: None,
+            dialog: None,
+            error: String::new(),
+        };
+        let cfg = app.config();
+        if cfg.running
+            && cfg.shares.iter().any(Share::active)
+            && let Err(e) = app.activate(&cfg)
+        {
+            app.network();
+            app.error = e;
+        }
+        #[cfg(feature = "preview")]
+        app.preview();
+        app
+    }
+    fn config(&self) -> Config {
+        self.db.config.read().unwrap().clone()
+    }
+    fn notify(&mut self, msg: impl Into<String>) {
+        self.notice = Some((msg.into(), Instant::now() + Duration::from_secs(4)));
+    }
+    fn network(&mut self) {
+        let cfg = self.config();
+        self.error.clear();
+        self.dialog = Some(Dialog::Network(
+            cfg.ip,
+            cfg.port.to_string(),
+            state::addresses(),
+        ));
+    }
+    fn activate(&mut self, cfg: &Config) -> Result<(), String> {
+        let addr = SocketAddr::from((cfg.ip, cfg.port));
+        if self
+            .server
+            .as_ref()
+            .is_some_and(|s| s.addr == addr && s.alive())
+        {
+            return Ok(());
+        }
+        if !state::addresses().contains(&cfg.ip) {
+            return Err("原来的网卡地址不可用，请选择当前网络。".into());
+        }
+        let next = Server::start(&self.rt, self.db.clone(), addr)?;
+        self.server = Some(next);
+        Ok(())
+    }
+    fn apply(&mut self, cfg: Config) -> Result<(), String> {
+        let online = cfg.running && cfg.shares.iter().any(Share::active);
+        if online {
+            self.activate(&cfg)?
+        }
+        if let Err(e) = self.db.save(cfg) {
+            self.server = None;
+            return Err(format!("无法保存配置，已停止服务。{e}"));
+        }
+        if !online {
+            self.server = None
+        }
+        Ok(())
+    }
+    fn change(&mut self, cfg: Config) {
+        if let Err(e) = self.apply(cfg) {
+            self.network();
+            self.error = e
+        }
+    }
+    fn create(&mut self, paths: Vec<PathBuf>, mode: Mode) {
+        if paths.is_empty() {
+            return;
+        }
+        let folder = paths.len() == 1 && paths[0].is_dir();
+        let name = if paths.len() == 1 {
+            files::label(&paths[0])
+        } else {
+            format!("{} 个共享项目", paths.len())
+        };
+        self.error.clear();
+        self.dialog = Some(Dialog::Edit(Form {
+            id: None,
+            name,
+            paths,
+            mode,
+            expiry: Some(if mode == Mode::Inbox {
+                86400
+            } else if folder {
+                0
+            } else {
+                3600
+            }),
+            password: String::new(),
+            clear_password: false,
+            max_mb: "2048".into(),
+            directory: folder && mode != Mode::Inbox,
+            named: folder && mode != Mode::Inbox,
+            listed: None,
+            users: vec![],
+        }));
+    }
+    fn edit(&mut self, s: &Share) {
+        self.error.clear();
+        self.dialog = Some(Dialog::Edit(Form {
+            id: Some(s.id.clone()),
+            name: s.name.clone(),
+            paths: s.paths.clone(),
+            mode: s.mode,
+            expiry: None,
+            password: String::new(),
+            clear_password: false,
+            max_mb: s.max_mb.to_string(),
+            directory: s.folder && s.mode != Mode::Inbox,
+            named: s.public_name().is_some(),
+            listed: if s.listed && s.mode != Mode::Private && s.password.is_none() {
+                None
+            } else {
+                Some(s.listed)
+            },
+            users: s
+                .accounts
+                .iter()
+                .map(|a| UserRow {
+                    name: a.name.clone(),
+                    saved: Some(a.password.clone()),
+                    writable: a.writable,
+                    password: String::new(),
+                })
+                .collect(),
+        }))
+    }
+    fn submit(&mut self, f: &Form) -> Result<(), String> {
+        let mut cfg = self.config();
+        let old = cfg
+            .shares
+            .iter()
+            .find(|s| Some(&s.id) == f.id.as_ref())
+            .cloned();
+        let paths = files::prepare(&f.paths, &self.db.dir)?;
+        let folder = paths.len() == 1 && paths[0].is_dir();
+        if !folder && (f.directory || f.mode != Mode::Read) {
+            return Err("请选择一个文件夹来接收文件。".into());
+        }
+        if f.name.trim().is_empty() {
+            return Err("请填写分享名称。".into());
+        }
+        if f.mode != Mode::Private
+            && !f.password.is_empty()
+            && f.password.trim().chars().count() < 4
+        {
+            return Err("访问密码至少需要 4 个字符。".into());
+        }
+        let max_mb = if !folder {
+            2048
+        } else {
+            f.max_mb
+                .parse::<u64>()
+                .ok()
+                .filter(|m| (1..=1_048_576).contains(m))
+                .ok_or("单文件上限请填 1 到 1048576 之间的整数。")?
+        };
+        let expires = match f.expiry {
+            None => old.as_ref().map_or(0, |s| s.expires),
+            Some(0) => 0,
+            Some(seconds) => now() + seconds,
+        };
+        if expires > 0 && expires <= now() {
+            return Err("原链接已过期，请重新选择有效期。".into());
+        }
+        let accounts = f.accounts()?;
+        let password = if f.mode == Mode::Private {
+            None
+        } else if !f.password.is_empty() {
+            Some(Password::new(&f.password))
+        } else if f.clear_password {
+            None
+        } else {
+            old.as_ref().and_then(|s| s.password.clone())
+        };
+        let id = f.id.clone().unwrap_or_else(state::token);
+        let share = Share {
+            id: id.clone(),
+            name: f.name.trim().into(),
+            alias: (f.directory && f.named).then(|| cfg.alias_for(&id, f.name.trim())),
+            listed: f.on_home(old.as_ref()),
+            paths,
+            mode: f.mode,
+            folder,
+            password,
+            accounts,
+            expires,
+            max_mb,
+            enabled: true,
+        };
+        // Creating a new link must not silently resume links the user stopped.
+        if !cfg.running {
+            for s in &mut cfg.shares {
+                s.enabled = false
+            }
+        }
+        cfg.shares.retain(|s| s.id != id);
+        if cfg.shares.iter().any(|other| share.overlaps(other)) {
+            return Err("收件箱和其他分享的目录不能重复或互相包含。".into());
+        }
+        cfg.shares.insert(0, share);
+        cfg.running = true;
+        self.apply(cfg)?;
+        self.history = false;
+        self.filter = 0;
+        self.link(Some(&id));
+        Ok(())
+    }
+    fn url(&self, id: Option<&str>) -> String {
+        let Some(server) = &self.server else {
+            return String::new();
+        };
+        let path = if let Some(id) = id {
+            let cfg = self.db.config.read().unwrap();
+            let Some(s) = cfg.shares.iter().find(|s| s.id == id) else {
+                return String::new();
+            };
+            s.link_path()
+        } else {
+            "/".into()
+        };
+        http_url(server.addr, &path)
+    }
+    fn link(&mut self, id: Option<&str>) {
+        if self.server.is_none() {
+            self.notify("请先启动服务");
+            return;
+        }
+        let url = self.url(id);
+        let wire =
+            percent_encoding::utf8_percent_encode(&url, percent_encoding::CONTROLS).to_string();
+        if let Ok(code) = qrcodegen::QrCode::encode_text(&wire, qrcodegen::QrCodeEcc::Medium) {
+            self.error.clear();
+            self.dialog = Some(Dialog::Link(id.map(str::to_owned), Box::new(code)));
+        } else {
+            self.notify("地址过长，无法生成二维码，请缩短分享名称");
+        }
+    }
+    fn copy(&mut self, ctx: &Context, id: Option<&str>) {
+        ctx.copy_text(self.url(id));
+        self.notify("链接已复制");
+    }
+    fn open_folder(&mut self, s: &Share) {
+        let root = if s.folder {
+            s.root()
+        } else {
+            s.root().parent().unwrap_or(s.root())
+        };
+        if !root.is_dir() || open::that_detached(root).is_err() {
+            self.notify("无法打开本地文件夹，请检查路径")
+        }
+    }
+}
+fn http_url(addr: SocketAddr, path: &str) -> String {
+    if addr.port() == 80 {
+        format!("http://{}{path}", addr.ip())
+    } else {
+        format!("http://{addr}{path}")
+    }
+}
+impl eframe::App for Desktop {
+    fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
+        self.render(ctx)
+    }
+}
+impl Desktop {
+    fn render(&mut self, ctx: &Context) {
+        ctx.request_repaint_after(Duration::from_secs(1));
+        #[cfg(feature = "preview")]
+        if let Ok(path) = std::env::var("RUSTSHARE_CAPTURE") {
+            let n = ctx.cumulative_frame_nr();
+            if n >= 6 {
+                ctx.send_viewport_cmd(ViewportCommand::Screenshot(Default::default()))
+            }
+            let image = ctx.input(|i| {
+                i.events.iter().find_map(|e| {
+                    if let Event::Screenshot { image, .. } = e {
+                        Some(image.clone())
+                    } else {
+                        None
+                    }
+                })
+            });
+            if let Some(image) = image {
+                let bytes: Vec<_> = image.pixels.iter().flat_map(|c| c.to_array()).collect();
+                image::save_buffer(
+                    &path,
+                    &bytes,
+                    image.width() as u32,
+                    image.height() as u32,
+                    image::ColorType::Rgba8,
+                )
+                .unwrap();
+                ctx.send_viewport_cmd(ViewportCommand::Close);
+            }
+            ctx.request_repaint();
+        }
+        let cfg = self.config();
+        if self.server.is_some() && !cfg.shares.iter().any(Share::active) {
+            self.server = None
+        }
+        if self.server.as_ref().is_some_and(|s| !s.alive()) {
+            self.server = None;
+            self.notify("服务已停止，请检查网络后重试");
+        }
+        let paths = ctx.input(|i| {
+            i.raw
+                .dropped_files
+                .iter()
+                .filter_map(|f| f.path.clone())
+                .collect::<Vec<_>>()
+        });
+        if self.dialog.is_none() && !paths.is_empty() {
+            self.create(paths, Mode::Read)
+        }
+        CentralPanel::default()
+            .frame(Frame::NONE.fill(BG))
+            .show(ctx, |ui| self.dashboard(ui, &cfg));
+        if let Some(dialog) = self.dialog.take() {
+            self.dialogs(ctx, &cfg, dialog)
+        }
+        if let Some((msg, end)) = &self.notice
+            && *end > Instant::now()
+        {
+            let r = ctx.content_rect();
+            let p = ctx.layer_painter(LayerId::new(Order::Tooltip, Id::new("toast")));
+            let galley = p.layout(msg.clone(), FontId::proportional(14.), W, r.width() - 100.);
+            let block = Rect::from_center_size(
+                pos2(r.center().x, r.max.y - 54.),
+                galley.size() + vec2(42., 23.),
+            );
+            p.rect_filled(block, 12, INK);
+            p.galley(block.min + vec2(21., 11.), galley, W);
+        }
+        if self.dialog.is_none() && ctx.input(|i| !i.raw.hovered_files.is_empty()) {
+            let r = ctx.content_rect().shrink(14.);
+            let p = ctx.layer_painter(LayerId::new(Order::Foreground, Id::new("drop")));
+            p.rect_filled(r, 20, Color32::from_rgba_unmultiplied(227, 248, 241, 246));
+            p.rect_stroke(r, 20, Stroke::new(2., TEAL), StrokeKind::Inside);
+            p.text(
+                r.center(),
+                Align2::CENTER_CENTER,
+                "松开鼠标，创建分享",
+                FontId::proportional(24.),
+                TEAL,
+            );
+        }
+    }
+}
+
+#[cfg(feature = "preview")]
+impl Desktop {
+    fn preview(&mut self) {
+        let Ok(page) = std::env::var("RUSTSHARE_PAGE") else {
+            return;
+        };
+        if page == "network" {
+            self.network();
+            return;
+        }
+        let root = self.db.dir.parent().unwrap().join("sample");
+        let _ = std::fs::create_dir_all(&root);
+        if page == "new" {
+            self.create(vec![root], Mode::Inbox);
+            return;
+        }
+        if page == "permissions" {
+            let dir = root.join("项目资料");
+            let _ = std::fs::create_dir_all(&dir);
+            self.create(vec![dir], Mode::Read);
+            if let Some(Dialog::Edit(f)) = &mut self.dialog {
+                for (name, writable) in [("小林", true), ("Ming", false)] {
+                    f.users.push(UserRow {
+                        name: name.into(),
+                        writable,
+                        saved: Some(Password::dummy()),
+                        ..Default::default()
+                    })
+                }
+            }
+            return;
+        }
+        if page != "list" && page != "qr" && page != "homepage" {
+            return;
+        }
+        let mut cfg = self.config();
+        cfg.ip = Ipv4Addr::LOCALHOST;
+        for (name, mode, life) in [
+            ("项目资料", Mode::Exchange, 0),
+            ("周报收集", Mode::Inbox, 86400),
+            ("课程资料", Mode::Read, 3600),
+        ] {
+            let dir = root.join(name);
+            let _ = std::fs::create_dir_all(&dir);
+            cfg.shares.push(Share {
+                id: state::token(),
+                name: name.into(),
+                alias: (mode != Mode::Inbox).then(|| name.into()),
+                listed: mode != Mode::Inbox,
+                paths: vec![dunce::canonicalize(dir).unwrap()],
+                mode,
+                expires: if life == 0 { 0 } else { now() + life },
+                max_mb: 64,
+                folder: true,
+                password: None,
+                accounts: vec![],
+                enabled: true,
+            });
+        }
+        self.server = Some(
+            Server::start(&self.rt, self.db.clone(), (Ipv4Addr::LOCALHOST, 0).into()).unwrap(),
+        );
+        cfg.port = self.server.as_ref().unwrap().addr.port();
+        let id = cfg.shares[0].id.clone();
+        *self.db.config.write().unwrap() = cfg;
+        if page == "qr" {
+            self.link(Some(&id))
+        } else if page == "homepage" {
+            self.link(None)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn render(app: &mut Desktop, ctx: &Context, events: Vec<Event>, paths: Vec<PathBuf>) {
+        let mut input = RawInput {
+            screen_rect: Some(area(0., 0., 1000., 680.)),
+            events,
+            ..Default::default()
+        };
+        for path in paths {
+            input.dropped_files.push(DroppedFile {
+                path: Some(path),
+                ..Default::default()
+            });
+        }
+        let _ = ctx.run(input, |c| app.render(c));
+    }
+    fn click(app: &mut Desktop, ctx: &Context, x: f32, y: f32) {
+        let pos = pos2(x, y);
+        for _ in 0..3 {
+            render(app, ctx, vec![Event::PointerMoved(pos)], vec![]);
+        }
+        for pressed in [true, false] {
+            render(
+                app,
+                ctx,
+                vec![Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                }],
+                vec![],
+            );
+        }
+        render(app, ctx, vec![], vec![]);
+    }
+    #[test]
+    fn links_hide_default_http_port() {
+        let addr = SocketAddr::from(([192, 168, 0, 100], 80));
+        assert_eq!(http_url(addr, "/"), "http://192.168.0.100/");
+        assert_eq!(http_url(addr, "/课程资料"), "http://192.168.0.100/课程资料");
+    }
+    #[test]
+    fn desktop_flow() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = state::Store::load(tmp.path().join("prefs")).unwrap();
+        let dir = tmp.path().join("分享目录");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("样例.txt");
+        std::fs::write(&file, "from desktop").unwrap();
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        store
+            .save(Config {
+                ip: Ipv4Addr::LOCALHOST,
+                port,
+                running: false,
+                shares: vec![],
+            })
+            .unwrap();
+        let ctx = Context::default();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let mut app = Desktop::new(&ctx, store.clone(), rt);
+        render(&mut app, &ctx, vec![], vec![]);
+        assert!(app.server.is_none());
+        render(&mut app, &ctx, vec![], vec![dir.clone()]);
+        assert!(matches!(app.dialog, Some(Dialog::Edit(_))));
+        click(&mut app, &ctx, 795., 569.);
+        assert!(
+            matches!(app.dialog, Some(Dialog::Link(..))),
+            "{}",
+            app.error
+        );
+        let cfg = app.config();
+        let link = app.url(Some(&cfg.shares[0].id));
+        assert_eq!(link, format!("http://127.0.0.1:{port}/分享目录"));
+        assert!(cfg.shares[0].on_home());
+        let get = || async {
+            reqwest::Client::builder()
+                .no_proxy()
+                .build()
+                .unwrap()
+                .get(format!("{link}/file"))
+                .query(&[("path", "样例.txt")])
+                .send()
+                .await
+                .unwrap()
+                .text()
+                .await
+                .unwrap()
+        };
+        assert_eq!(app.rt.block_on(get()), "from desktop");
+        click(&mut app, &ctx, 690., 120.);
+        assert!(app.dialog.is_none());
+        click(&mut app, &ctx, 264., 37.);
+        assert!(matches!(app.dialog, Some(Dialog::Link(None, _))));
+        assert_eq!(app.url(None), format!("http://127.0.0.1:{port}/"));
+        click(&mut app, &ctx, 690., 120.);
+        click(&mut app, &ctx, 899., 367.);
+        assert!(!app.config().shares[0].enabled);
+        assert!(app.server.is_none());
+        click(&mut app, &ctx, 723., 367.);
+        assert!(app.config().shares[0].enabled);
+        assert!(app.server.is_some(), "{}", app.error);
+        assert_eq!(app.rt.block_on(get()), "from desktop");
+        click(&mut app, &ctx, 863., 367.);
+        assert!(matches!(app.dialog, Some(Dialog::Edit(_))));
+        click(&mut app, &ctx, 277., 279.);
+        click(&mut app, &ctx, 795., 569.);
+        assert!(app.error.contains("至少添加一个用户"), "{}", app.error);
+        click(&mut app, &ctx, 795., 335.);
+        click(&mut app, &ctx, 221., 420.);
+        render(&mut app, &ctx, vec![Event::Text("小林".into())], vec![]);
+        click(&mut app, &ctx, 395., 420.);
+        render(
+            &mut app,
+            &ctx,
+            vec![Event::Text("member123".into())],
+            vec![],
+        );
+        click(&mut app, &ctx, 708., 420.);
+        click(&mut app, &ctx, 795., 569.);
+        let saved = app.config();
+        assert_eq!(saved.shares[0].mode, Mode::Private, "{}", app.error);
+        assert!(saved.shares[0].account("小林").unwrap().writable);
+        assert!(!saved.shares[0].on_home());
+        assert_eq!(app.url(Some(&saved.shares[0].id)), link);
+        assert!(matches!(app.dialog, Some(Dialog::Link(..))));
+        click(&mut app, &ctx, 690., 120.);
+        click(&mut app, &ctx, 863., 367.);
+        click(&mut app, &ctx, 292., 569.);
+        click(&mut app, &ctx, 795., 569.);
+        assert!(app.config().shares[0].on_home());
+        click(&mut app, &ctx, 690., 120.);
+        click(&mut app, &ctx, 863., 367.);
+        click(&mut app, &ctx, 155., 569.);
+        click(&mut app, &ctx, 795., 569.);
+        let random = app.config().shares[0].clone();
+        assert!(!random.on_home());
+        assert_eq!(
+            app.url(Some(&random.id)),
+            format!("http://127.0.0.1:{port}/s/{}", random.id)
+        );
+        click(&mut app, &ctx, 690., 120.);
+        click(&mut app, &ctx, 935., 367.);
+        assert!(matches!(app.dialog, Some(Dialog::Remove(_))));
+        click(&mut app, &ctx, 640., 405.);
+        assert!(app.config().shares.is_empty() && app.server.is_none());
+        assert_eq!(std::fs::read_to_string(file).unwrap(), "from desktop");
+    }
+}

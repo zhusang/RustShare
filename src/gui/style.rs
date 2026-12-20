@@ -1,0 +1,220 @@
+use eframe::egui::*;
+use std::path::PathBuf;
+pub const BG: Color32 = rgb(244, 247, 249);
+pub const INK: Color32 = rgb(23, 41, 66);
+pub const GRAY: Color32 = rgb(97, 115, 138);
+pub const LINE: Color32 = rgb(222, 230, 236);
+pub const TEAL: Color32 = rgb(6, 124, 111);
+pub const MINT: Color32 = rgb(223, 245, 239);
+pub const BLUE: Color32 = rgb(65, 101, 192);
+pub const SKY: Color32 = rgb(232, 239, 255);
+pub const GOLD: Color32 = rgb(181, 107, 20);
+pub const SAND: Color32 = rgb(255, 241, 218);
+pub const RED: Color32 = rgb(191, 67, 55);
+pub const W: Color32 = Color32::WHITE;
+pub const fn rgb(r: u8, g: u8, b: u8) -> Color32 {
+    Color32::from_rgb(r, g, b)
+}
+pub fn area(x: f32, y: f32, w: f32, h: f32) -> Rect {
+    Rect::from_min_size(pos2(x, y), vec2(w, h))
+}
+pub fn init(ctx: &Context) {
+    let mut fonts = FontDefinitions::default();
+    let root =
+        PathBuf::from(std::env::var_os("WINDIR").unwrap_or("C:\\Windows".into())).join("Fonts");
+    let bold = FontFamily::Name("bold".into());
+    let icons = FontFamily::Name("icons".into());
+    fonts.font_data.insert(
+        "glyphs".into(),
+        egui_phosphor::Variant::Regular.font_data().into(),
+    );
+    fonts.families.insert(icons, vec!["glyphs".into()]);
+    let fallback = fonts.families[&FontFamily::Proportional].clone();
+    fonts.families.insert(bold.clone(), fallback);
+    for (family, filename) in [(FontFamily::Proportional, "msyh.ttc"), (bold, "msyhbd.ttc")] {
+        if let Ok(data) =
+            std::fs::read(root.join(filename)).or_else(|_| std::fs::read(root.join("simsun.ttc")))
+        {
+            fonts
+                .font_data
+                .insert(filename.into(), FontData::from_owned(data).into());
+            fonts
+                .families
+                .get_mut(&family)
+                .unwrap()
+                .insert(0, filename.into());
+        }
+    }
+    ctx.set_fonts(fonts);
+    ctx.set_theme(ThemePreference::Light);
+    ctx.all_styles_mut(|s| {
+        s.visuals = Visuals::light();
+        s.spacing.item_spacing = vec2(8., 7.);
+        s.spacing.interact_size = vec2(40., 34.);
+        s.spacing.button_padding = vec2(10., 7.);
+        s.text_styles
+            .insert(TextStyle::Body, FontId::proportional(14.));
+        s.text_styles
+            .insert(TextStyle::Button, FontId::proportional(14.));
+        s.visuals.override_text_color = Some(INK);
+        s.visuals.panel_fill = BG;
+        s.visuals.extreme_bg_color = W;
+        s.visuals.selection.bg_fill = MINT;
+        s.visuals.selection.stroke = Stroke::new(1., TEAL);
+        s.visuals.widgets.inactive.weak_bg_fill = BG;
+        s.visuals.widgets.inactive.bg_stroke = Stroke::new(1., LINE);
+        s.visuals.widgets.hovered.weak_bg_fill = MINT;
+        s.visuals.widgets.hovered.bg_stroke = Stroke::new(1., TEAL);
+        s.visuals.widgets.active.bg_stroke = Stroke::new(1., TEAL);
+        for w in [
+            &mut s.visuals.widgets.inactive,
+            &mut s.visuals.widgets.hovered,
+            &mut s.visuals.widgets.active,
+        ] {
+            w.corner_radius = 7.into();
+        }
+    })
+}
+pub fn card(ui: &Ui, r: Rect, radius: u8, color: Color32, edge: Color32) {
+    ui.painter()
+        .rect(r, radius, color, Stroke::new(1., edge), StrokeKind::Inside);
+}
+pub fn line(ui: &Ui, x: f32, y: f32, width: f32) {
+    ui.painter().hline(x..=x + width, y, Stroke::new(1., LINE));
+}
+fn font(size: f32, bold: bool) -> FontId {
+    if bold {
+        FontId::new(size, FontFamily::Name("bold".into()))
+    } else {
+        FontId::proportional(size)
+    }
+}
+pub fn text(ui: &Ui, x: f32, y: f32, s: &str, size: f32, c: Color32) {
+    ui.painter()
+        .text(pos2(x, y), Align2::LEFT_CENTER, s, font(size, false), c);
+}
+pub fn heading(ui: &Ui, x: f32, y: f32, s: &str, size: f32, c: Color32) {
+    ui.painter()
+        .text(pos2(x, y), Align2::LEFT_CENTER, s, font(size, true), c);
+}
+pub fn center(ui: &Ui, p: Pos2, s: &str, size: f32, c: Color32, strong: bool) {
+    ui.painter()
+        .text(p, Align2::CENTER_CENTER, s, font(size, strong), c);
+}
+pub fn fit(ui: &Ui, pos: Pos2, width: f32, s: &str, size: f32, c: Color32, strong: bool) {
+    let mut job = eframe::egui::text::LayoutJob::simple_singleline(s.into(), font(size, strong), c);
+    job.wrap.max_width = width.max(1.);
+    job.wrap.max_rows = 1;
+    let galley = ui.painter().layout_job(job);
+    ui.painter()
+        .galley(pos - vec2(0., galley.size().y / 2.), galley, c);
+}
+pub fn icon(ui: &Ui, p: Pos2, glyph: &str, size: f32, c: Color32) {
+    ui.painter().text(
+        p,
+        Align2::CENTER_CENTER,
+        glyph,
+        FontId::new(size, FontFamily::Name("icons".into())),
+        c,
+    );
+}
+pub fn hit(ui: &mut Ui, r: Rect, id: &str) -> Response {
+    ui.interact(r, ui.id().with(id), Sense::click())
+        .on_hover_cursor(CursorIcon::PointingHand)
+}
+pub fn tool(ui: &mut Ui, r: Rect, glyph: &str, tip: &str, color: Color32) -> bool {
+    let resp = hit(ui, r, tip).on_hover_text(tip);
+    if resp.hovered() {
+        card(
+            ui,
+            r,
+            8,
+            if color == RED { rgb(255, 234, 230) } else { BG },
+            Color32::TRANSPARENT,
+        )
+    }
+    icon(
+        ui,
+        r.center(),
+        glyph,
+        20.,
+        if resp.hovered() && color == GRAY {
+            INK
+        } else {
+            color
+        },
+    );
+    resp.clicked()
+}
+pub fn btn(ui: &mut Ui, r: Rect, glyph: &str, title: &str, fill: Color32, fg: Color32) -> bool {
+    let resp = hit(ui, r, title);
+    let base = if fill == W {
+        BG
+    } else {
+        fill.gamma_multiply(0.91)
+    };
+    card(
+        ui,
+        r,
+        9,
+        if resp.hovered() { base } else { fill },
+        if fill == W {
+            LINE
+        } else {
+            Color32::TRANSPARENT
+        },
+    );
+    let p = r.center();
+    let mid = if glyph.is_empty() {
+        p
+    } else {
+        let w = ui
+            .painter()
+            .layout_no_wrap(title.to_owned(), font(14., true), fg)
+            .size()
+            .x;
+        icon(ui, p - vec2(w / 2. + 4., 0.), glyph, 18., fg);
+        p + vec2(12., 0.)
+    };
+    center(ui, mid, title, 14., fg, true);
+    resp.clicked()
+}
+pub fn input(
+    ui: &mut Ui,
+    id: &str,
+    r: Rect,
+    val: &mut String,
+    placeholder: &str,
+    password: bool,
+) -> Response {
+    ui.place(
+        r,
+        TextEdit::singleline(val)
+            .password(password)
+            .id_salt(id)
+            .margin(Margin::symmetric(10, 7))
+            .desired_width(r.width() - 20.)
+            .font(FontId::proportional(14.))
+            .hint_text(placeholder)
+            .char_limit(128),
+    )
+}
+pub fn pick(ui: &mut Ui, r: Rect, id: &str, label: &str, inner: impl FnOnce(&mut Ui)) {
+    let mut child = ui.new_child(UiBuilder::new().max_rect(r));
+    ComboBox::from_id_salt(id)
+        .selected_text(label)
+        .width(r.width())
+        .show_ui(&mut child, inner);
+}
+pub fn clock(t: u64, fmt: &str) -> String {
+    chrono::DateTime::from_timestamp(t as i64, 0)
+        .map(|d| d.with_timezone(&chrono::Local).format(fmt).to_string())
+        .unwrap_or_default()
+}
+pub fn lifetime(t: u64) -> String {
+    if t == 0 {
+        "长期有效".into()
+    } else {
+        format!("{} 到期", clock(t, "%m-%d %H:%M"))
+    }
+}
