@@ -104,6 +104,9 @@ fn local_server_flow() {
         let get=|s:&Share,suffix:&str|client.get(format!("{}{suffix}",url(s)));
         let put=|s:&Share,path:&str|client.put(format!("{}/upload?{path}",url(s))).header("X-RustShare","1");
         assert_eq!(get(&read,"/list").header("host","not-the-listener.invalid").send().await.unwrap().status(),403);
+        assert_eq!(get(&read,"/list").header("host","8.8.8.8:8787").send().await.unwrap().status(),403);
+        assert_eq!(get(&read,"/list").header("host","192.168.1.20:8787").send().await.unwrap().status(),200);
+        assert_eq!(get(&read,"/list").header("host","10.0.0.5:8080").send().await.unwrap().status(),200);
         assert_eq!(get(&gone,"/list").send().await.unwrap().status(),410);
         let items=get(&read,"/list").send().await.unwrap().json::<Value>().await.unwrap();
         assert_eq!(items["entries"][0]["name"],"目录");

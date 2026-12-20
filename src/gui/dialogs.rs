@@ -26,9 +26,11 @@ impl Desktop {
                 514.,
             ),
             Dialog::Remove(_) => ("remove", "移除分享", 440., 218.),
+            Dialog::Close(_) => ("close", "关闭 RustShare", 440., 240.),
+            Dialog::Firewall => ("firewall", "允许通过防火墙", 450., 234.),
             Dialog::Link(None, _) => ("qr", "共享首页", 460., 510.),
             Dialog::Link(..) => ("qr", "扫码访问", 460., 510.),
-            Dialog::Network(..) => ("net", "网络设置", 470., 365.),
+            Dialog::Network(..) => ("net", "设置", 470., 502.),
         };
         let mut close = false;
         let modal = Modal::new(Id::new(key))
@@ -223,7 +225,7 @@ impl Desktop {
                             self.copy(ctx, id.as_deref())
                         }
                     }
-                    Dialog::Network(ip, port, options) => {
+                    Dialog::Network(ip, port, options, close_action) => {
                         text(ui, x, y + 26., "监听地址", 14., INK);
                         text(ui, x + width - 107., y + 26., "端口", 14., INK);
                         let label = |addr: Ipv4Addr| {
@@ -256,13 +258,65 @@ impl Desktop {
                             "8787",
                             false,
                         );
-                        let area_info = area(x, y + 96., width, 98.);
+                        text(ui, x, y + 104., "关闭窗口时", 14., INK);
+                        pick(
+                            ui,
+                            area(x, y + 124., width, 36.),
+                            "close_action",
+                            close_action.label(),
+                            |ui| {
+                                for action in
+                                    [CloseAction::Ask, CloseAction::Tray, CloseAction::Exit]
+                                {
+                                    ui.selectable_value(close_action, action, action.label());
+                                }
+                            },
+                        );
+                        text(ui, x, y + 178., "Windows 防火墙", 14., INK);
+                        let fw = self.fw_state.load(Ordering::SeqCst);
+                        if fw == FW_UNKNOWN && !cfg!(test) {
+                            self.check_firewall(ctx);
+                        }
+                        let (fw_text, fw_tone, fw_btn) = match fw {
+                            FW_ALLOWED => ("已放行，局域网设备可正常访问", TEAL, "重新放行"),
+                            FW_MISSING => ("未放行，其他设备可能无法访问", GOLD, "申请放行"),
+                            FW_BUSY => ("正在等待系统管理员授权…", GRAY, "授权中…"),
+                            _ => ("正在检测防火墙规则…", GRAY, "检测中…"),
+                        };
+                        let fw_box = area(x, y + 198., width - 118., 36.);
+                        card(ui, fw_box, 8, BG, BG);
+                        ui.painter()
+                            .circle_filled(fw_box.left_center() + vec2(14., 0.), 3.5, fw_tone);
+                        fit(
+                            ui,
+                            pos2(fw_box.min.x + 25., fw_box.center().y),
+                            fw_box.width() - 34.,
+                            fw_text,
+                            13.,
+                            fw_tone,
+                            false,
+                        );
+                        let fw_action = area(x + width - 108., y + 198., 108., 36.);
+                        if fw == FW_BUSY || fw == FW_CHECKING {
+                            card(ui, fw_action, 9, BG, LINE);
+                            center(ui, fw_action.center(), fw_btn, 13.5, GRAY, false);
+                        } else if btn(
+                            ui,
+                            fw_action,
+                            "",
+                            fw_btn,
+                            if fw == FW_MISSING { MINT } else { W },
+                            if fw == FW_MISSING { TEAL } else { INK },
+                        ) {
+                            self.request_firewall(ctx);
+                        }
+                        let area_info = area(x, y + 248., width, 98.);
                         card(ui, area_info, 9, BG, BG);
                         icon(ui, area_info.min + vec2(20., 23.), ic::INFO, 17., TEAL);
                         text(
                             ui,
                             x + 36.,
-                            y + 119.,
+                            y + 271.,
                             "仅选择可信网络的 IPv4 地址，修改后需重新发链接。",
                             13.,
                             GRAY,
@@ -270,7 +324,7 @@ impl Desktop {
                         text(
                             ui,
                             x + 36.,
-                            y + 145.,
+                            y + 297.,
                             "使用 HTTP 明文传输。退出后停止服务，重开恢复。",
                             13.,
                             GRAY,
@@ -278,7 +332,7 @@ impl Desktop {
                         text(
                             ui,
                             x + 36.,
-                            y + 171.,
+                            y + 323.,
                             "使用空闲的 80 端口，链接中就可以省略端口号。",
                             13.,
                             TEAL,
@@ -291,16 +345,124 @@ impl Desktop {
                                 let mut next = cfg.clone();
                                 next.ip = *ip;
                                 next.port = n;
+                                next.close_action = *close_action;
                                 match self.apply(next) {
                                     Ok(()) => {
                                         close = true;
-                                        self.notify("网络设置已保存")
+                                        self.notify("设置已保存")
                                     }
                                     Err(e) => self.error = e,
                                 }
                             } else {
                                 self.error = "请选有效地址，端口范围为 1 到 65535。".into()
                             }
+                        }
+                    }
+                    Dialog::Close(remember) => {
+                        let live = self.server.is_some();
+                        fit(
+                            ui,
+                            pos2(x, y + 24.),
+                            width,
+                            if live {
+                                "当前有共享正在运行"
+                            } else {
+                                "要缩小到系统托盘还是直接退出？"
+                            },
+                            16.,
+                            INK,
+                            true,
+                        );
+                        text(
+                            ui,
+                            x,
+                            y + 52.,
+                            if live {
+                                "缩小到托盘可继续后台共享，直接退出将停止服务。"
+                            } else {
+                                "缩小到托盘后，双击右下角托盘图标可随时恢复窗口。"
+                            },
+                            13.5,
+                            GRAY,
+                        );
+                        let mut kid =
+                            ui.new_child(UiBuilder::new().max_rect(area(x, y + 76., width, 28.)));
+                        kid.checkbox(remember, "记住我的选择（可在设置中更改）");
+                        if btn(
+                            ui,
+                            area(x + width - 224., bottom, 94., 40.),
+                            "",
+                            "直接退出",
+                            W,
+                            GRAY,
+                        ) {
+                            if *remember {
+                                self.set_close_action(cfg, CloseAction::Exit);
+                            }
+                            close = true;
+                            self.exit(ctx);
+                        }
+                        if btn(
+                            ui,
+                            area(x + width - 120., bottom, 120., 40.),
+                            "",
+                            "缩小到托盘",
+                            TEAL,
+                            W,
+                        ) {
+                            if *remember {
+                                self.set_close_action(cfg, CloseAction::Tray);
+                            }
+                            close = true;
+                            self.hide_to_tray(ctx);
+                        }
+                    }
+                    Dialog::Firewall => {
+                        fit(
+                            ui,
+                            pos2(x, y + 24.),
+                            width,
+                            "未检测到 RustShare 防火墙放行规则",
+                            16.,
+                            INK,
+                            true,
+                        );
+                        text(
+                            ui,
+                            x,
+                            y + 52.,
+                            "其他局域网设备可能被 Windows 防火墙拦截而无法访问。",
+                            13.5,
+                            GRAY,
+                        );
+                        text(
+                            ui,
+                            x,
+                            y + 76.,
+                            "点击“允许放行”将申请管理员权限加入白名单。",
+                            13.5,
+                            GRAY,
+                        );
+                        if btn(
+                            ui,
+                            area(x + width - 217., bottom, 87., 40.),
+                            "",
+                            "暂不",
+                            W,
+                            GRAY,
+                        ) {
+                            close = true;
+                        }
+                        if btn(
+                            ui,
+                            area(x + width - 120., bottom, 120., 40.),
+                            "",
+                            "允许放行",
+                            TEAL,
+                            W,
+                        ) {
+                            close = true;
+                            self.request_firewall(ctx);
                         }
                     }
                     Dialog::Remove(id) => {

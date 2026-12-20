@@ -16,7 +16,7 @@ use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
-    net::{IpAddr, SocketAddr, TcpListener},
+    net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -230,6 +230,23 @@ impl Drop for Server {
     }
 }
 
+fn allowed_host(host: &str, addr: SocketAddr) -> bool {
+    if host == addr.to_string() || (addr.port() == 80 && host == addr.ip().to_string()) {
+        return true;
+    }
+    let ip = match host.rsplit_once(':') {
+        Some((ip, port)) => {
+            if port.parse::<u16>().ok().filter(|&p| p > 0).is_none() {
+                return false;
+            }
+            ip
+        }
+        None => host,
+    };
+    ip.parse::<Ipv4Addr>()
+        .is_ok_and(|ip| ip.is_private() || ip.is_loopback())
+}
+
 async fn guard(
     State((addr, on)): State<(SocketAddr, Arc<AtomicBool>)>,
     ConnectInfo(remote): ConnectInfo<SocketAddr>,
@@ -247,7 +264,7 @@ async fn guard(
         .get(h::HOST)
         .and_then(|x| x.to_str().ok())
         .unwrap_or("");
-    if host != addr.to_string() && !(addr.port() == 80 && host == addr.ip().to_string()) {
+    if !allowed_host(host, addr) {
         return Err(DENY);
     }
     if request.method() != "GET" && request.method() != "HEAD" {

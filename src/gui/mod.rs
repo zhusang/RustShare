@@ -4,17 +4,27 @@ mod permissions;
 mod style;
 
 use crate::{
-    files,
+    files, firewall,
     server::Server,
-    state::{self, Account, Config, Mode, Password, Share, Shared, now},
+    state::{self, Account, CloseAction, Config, Mode, Password, Share, Shared, now},
 };
 use eframe::egui::*;
 use egui_phosphor::regular as ic;
 use std::{
     net::{Ipv4Addr, SocketAddr},
     path::PathBuf,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicU8, Ordering},
+    },
     time::{Duration, Instant},
 };
+
+const FW_UNKNOWN: u8 = 0;
+const FW_CHECKING: u8 = 1;
+const FW_ALLOWED: u8 = 2;
+const FW_MISSING: u8 = 3;
+const FW_BUSY: u8 = 4;
 use style::*;
 use tray_icon::{
     TrayIcon, TrayIconBuilder, TrayIconEvent,
@@ -24,8 +34,10 @@ use tray_icon::{
 enum Dialog {
     Edit(Form),
     Link(Option<String>, Box<qrcodegen::QrCode>),
-    Network(Ipv4Addr, String, Vec<Ipv4Addr>),
+    Network(Ipv4Addr, String, Vec<Ipv4Addr>, CloseAction),
     Remove(String),
+    Close(bool),
+    Firewall,
 }
 struct Form {
     id: Option<String>,
@@ -104,7 +116,12 @@ pub struct Desktop {
     db: Shared,
     rt: tokio::runtime::Runtime,
     server: Option<Server>,
-    tray: Option<TrayIcon>,
+    _tray: Option<TrayIcon>,
+    tray_enabled: bool,
+    quitting: Arc<AtomicBool>,
+    fw_state: Arc<AtomicU8>,
+    fw_prompted: bool,
+    fw_notice: Arc<Mutex<Option<String>>>,
     notice: Option<(String, Instant)>,
     error: String,
     dialog: Option<Dialog>,
@@ -113,7 +130,7 @@ pub struct Desktop {
     filter: u8,
 }
 
-fn tray(ctx: &Context) -> Option<TrayIcon> {
+fn tray(ctx: &Context, quitting: Arc<AtomicBool>) -> Option<TrayIcon> {
     let menu = Menu::new();
     let show = MenuItem::with_id("show", "打开 RustShare", true, None);
     let quit = MenuItem::with_id("exit", "停止服务并退出", true, None);
@@ -137,7 +154,9 @@ fn tray(ctx: &Context) -> Option<TrayIcon> {
     let res = restore.clone();
     MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
         if event.id.0 == "exit" {
-            ctx.send_viewport_cmd(ViewportCommand::Close)
+            quitting.store(true, Ordering::SeqCst);
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+            ctx.request_repaint();
         }
         if event.id.0 == "show" {
             res()
@@ -159,11 +178,27 @@ impl Desktop {
             ColorImage::from_rgba_unmultiplied([64, 64], crate::MARK),
             TextureOptions::LINEAR,
         );
+        let quitting = Arc::new(AtomicBool::new(false));
+        let tray = if cfg!(test) {
+            None
+        } else {
+            tray(ctx, quitting.clone())
+        };
+        let tray_enabled = tray.is_some();
         let mut app = Self {
             db,
             rt,
             server: None,
-            tray: if cfg!(test) { None } else { tray(ctx) },
+            _tray: tray,
+            tray_enabled,
+            quitting,
+            fw_state: Arc::new(AtomicU8::new(if cfg!(test) {
+                FW_ALLOWED
+            } else {
+                FW_UNKNOWN
+            })),
+            fw_prompted: false,
+            fw_notice: Arc::new(Mutex::new(None)),
             logo,
             history: false,
             filter: 0,
@@ -196,7 +231,89 @@ impl Desktop {
             cfg.ip,
             cfg.port.to_string(),
             state::addresses(),
+            cfg.close_action,
         ));
+    }
+    fn hide_to_tray(&self, ctx: &Context) {
+        ctx.send_viewport_cmd(ViewportCommand::Visible(false));
+    }
+    fn exit(&self, ctx: &Context) {
+        self.quitting.store(true, Ordering::SeqCst);
+        ctx.send_viewport_cmd(ViewportCommand::Close);
+    }
+    fn set_close_action(&mut self, cfg: &Config, action: CloseAction) {
+        let mut next = cfg.clone();
+        next.close_action = action;
+        if let Err(e) = self.db.save(next) {
+            self.notify(format!("保存设置失败：{e}"));
+        }
+    }
+    fn check_firewall(&self, ctx: &Context) {
+        if self
+            .fw_state
+            .compare_exchange(FW_UNKNOWN, FW_CHECKING, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return;
+        }
+        let state = self.fw_state.clone();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let next = if firewall::allowed() {
+                FW_ALLOWED
+            } else {
+                FW_MISSING
+            };
+            state.store(next, Ordering::SeqCst);
+            ctx.request_repaint();
+        });
+    }
+    fn request_firewall(&self, ctx: &Context) {
+        let prev = self.fw_state.swap(FW_BUSY, Ordering::SeqCst);
+        if prev == FW_BUSY {
+            return;
+        }
+        let state = self.fw_state.clone();
+        let notice = self.fw_notice.clone();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let (next, msg) = match firewall::allow() {
+                Ok(()) => (FW_ALLOWED, "已加入 Windows 防火墙白名单".into()),
+                Err(e) => (
+                    if firewall::allowed() {
+                        FW_ALLOWED
+                    } else {
+                        FW_MISSING
+                    },
+                    e,
+                ),
+            };
+            state.store(next, Ordering::SeqCst);
+            *notice.lock().unwrap() = Some(msg);
+            ctx.request_repaint();
+        });
+    }
+    fn handle_close(&mut self, ctx: &Context, cfg: &Config) {
+        if !ctx.input(|i| i.viewport().close_requested()) {
+            return;
+        }
+        if self.quitting.load(Ordering::SeqCst) || !self.tray_enabled {
+            return;
+        }
+        match cfg.close_action {
+            CloseAction::Exit => {}
+            CloseAction::Tray => {
+                ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+                self.hide_to_tray(ctx);
+            }
+            CloseAction::Ask => {
+                ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+                if !matches!(self.dialog, Some(Dialog::Close(_))) {
+                    self.error.clear();
+                    self.dialog = Some(Dialog::Close(false));
+                }
+            }
+        }
     }
     fn activate(&mut self, cfg: &Config) -> Result<(), String> {
         let addr = SocketAddr::from((cfg.ip, cfg.port));
@@ -462,11 +579,27 @@ impl Desktop {
                     image::ColorType::Rgba8,
                 )
                 .unwrap();
-                ctx.send_viewport_cmd(ViewportCommand::Close);
+                self.exit(ctx);
             }
             ctx.request_repaint();
         }
         let cfg = self.config();
+        self.handle_close(ctx, &cfg);
+        let fw_msg = self.fw_notice.lock().unwrap().take();
+        if let Some(msg) = fw_msg {
+            self.notify(msg);
+        }
+        if !cfg!(test) && self.server.is_some() && !cfg.ip.is_loopback() {
+            match self.fw_state.load(Ordering::SeqCst) {
+                FW_UNKNOWN => self.check_firewall(ctx),
+                FW_MISSING if !self.fw_prompted && self.dialog.is_none() => {
+                    self.fw_prompted = true;
+                    self.error.clear();
+                    self.dialog = Some(Dialog::Firewall);
+                }
+                _ => {}
+            }
+        }
         if self.server.is_some() && !cfg.shares.iter().any(Share::active) {
             self.server = None
         }
@@ -636,6 +769,67 @@ mod tests {
         assert_eq!(http_url(addr, "/课程资料"), "http://192.168.0.100/课程资料");
     }
     #[test]
+    fn close_action_behavior() {
+        let legacy: Config = serde_json::from_str(
+            r#"{"ip":"127.0.0.1","port":8787,"running":false,"shares":[]}"#,
+        )
+        .unwrap();
+        assert_eq!(legacy.close_action, CloseAction::Ask);
+
+        let tmp = tempfile::tempdir().unwrap();
+        let store = state::Store::load(tmp.path().join("prefs")).unwrap();
+        let ctx = Context::default();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let mut app = Desktop::new(&ctx, store.clone(), rt);
+        app.tray_enabled = true;
+
+        let request_close = |app: &mut Desktop, ctx: &Context| -> Vec<ViewportCommand> {
+            let mut input = RawInput {
+                screen_rect: Some(area(0., 0., 1000., 680.)),
+                ..Default::default()
+            };
+            input
+                .viewports
+                .entry(ViewportId::ROOT)
+                .or_default()
+                .events
+                .push(ViewportEvent::Close);
+            let out = ctx.run(input, |c| app.render(c));
+            out.viewport_output
+                .get(&ViewportId::ROOT)
+                .map(|v| v.commands.clone())
+                .unwrap_or_default()
+        };
+
+        // Ask: cancels close and opens Dialog::Close(false)
+        let cmds = request_close(&mut app, &ctx);
+        assert!(cmds.contains(&ViewportCommand::CancelClose));
+        assert!(matches!(app.dialog, Some(Dialog::Close(false))));
+        app.dialog = None;
+
+        // Tray: cancels close and hides window
+        let mut cfg = app.config();
+        cfg.close_action = CloseAction::Tray;
+        store.save(cfg.clone()).unwrap();
+        let cmds = request_close(&mut app, &ctx);
+        assert!(cmds.contains(&ViewportCommand::CancelClose));
+        assert!(cmds.contains(&ViewportCommand::Visible(false)));
+        assert!(app.dialog.is_none());
+
+        // Forced quit from tray menu bypasses interception even in Tray mode
+        app.quitting.store(true, Ordering::SeqCst);
+        let cmds = request_close(&mut app, &ctx);
+        assert!(!cmds.contains(&ViewportCommand::CancelClose));
+        app.quitting.store(false, Ordering::SeqCst);
+
+        // Exit: allows close directly
+        cfg.close_action = CloseAction::Exit;
+        store.save(cfg).unwrap();
+        let cmds = request_close(&mut app, &ctx);
+        assert!(!cmds.contains(&ViewportCommand::CancelClose));
+        assert!(app.dialog.is_none());
+    }
+    #[test]
     fn desktop_flow() {
         let tmp = tempfile::tempdir().unwrap();
         let store = state::Store::load(tmp.path().join("prefs")).unwrap();
@@ -654,6 +848,7 @@ mod tests {
                 port,
                 running: false,
                 shares: vec![],
+                ..Default::default()
             })
             .unwrap();
         let ctx = Context::default();

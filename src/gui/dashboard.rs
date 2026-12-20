@@ -73,7 +73,7 @@ impl Desktop {
             next.running = !live;
             self.change(next);
         }
-        if self.tray.is_some()
+        if self.tray_enabled
             && tool(
                 ui,
                 area(right - 78., 19., 36., 35.),
@@ -82,13 +82,13 @@ impl Desktop {
                 GRAY,
             )
         {
-            ui.ctx().send_viewport_cmd(ViewportCommand::Visible(false));
+            self.hide_to_tray(ui.ctx());
         }
         if tool(
             ui,
             area(right - 36., 19., 36., 35.),
             ic::GEAR,
-            "网络设置",
+            "设置",
             GRAY,
         ) {
             self.network()
@@ -268,7 +268,11 @@ impl Desktop {
             GRAY,
         );
         let msg = if live {
-            "关闭窗口将停止共享，可隐藏到托盘"
+            match cfg.close_action {
+                CloseAction::Tray => "关闭窗口将缩小到托盘，继续共享",
+                CloseAction::Ask => "关闭窗口可选择缩小到托盘或退出",
+                CloseAction::Exit => "关闭窗口将停止共享，可点击右上角隐藏到托盘",
+            }
         } else {
             concat!("RustShare  v", env!("CARGO_PKG_VERSION"))
         };

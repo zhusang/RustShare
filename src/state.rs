@@ -198,12 +198,32 @@ pub fn overlaps(a: &Path, b: &Path) -> bool {
     Path::new(&a).starts_with(&b) || Path::new(&b).starts_with(&a)
 }
 
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum CloseAction {
+    #[default]
+    Ask,
+    Tray,
+    Exit,
+}
+impl CloseAction {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Ask => "每次询问",
+            Self::Tray => "缩小到托盘",
+            Self::Exit => "直接退出",
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Config {
     pub ip: Ipv4Addr,
     pub port: u16,
     pub running: bool,
     pub shares: Vec<Share>,
+    #[serde(default)]
+    pub close_action: CloseAction,
 }
 
 // Leave Chinese characters readable when copying a URL. Escape ASCII delimiters
@@ -269,6 +289,7 @@ impl Default for Config {
             port: 8787,
             running: false,
             shares: vec![],
+            close_action: CloseAction::Ask,
         }
     }
 }
