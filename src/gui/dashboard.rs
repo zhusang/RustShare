@@ -202,7 +202,7 @@ impl Desktop {
                 let clip = ui.painter().with_clip_rect(r.shrink(1.));
                 let p = r.right_bottom() - vec2(8., -18.);
                 for radius in [59., 80., 101., 122.] {
-                    clip.circle_stroke(p, radius, Stroke::new(1.3, rgb(39, 144, 128)));
+                    clip.circle_stroke(p, radius, Stroke::new(1.3_f32, rgb(39, 144, 128)));
                 }
             }
             let tile = if i == 0 { rgb(39, 148, 132) } else { soft };

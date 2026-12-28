@@ -4,11 +4,12 @@ mod permissions;
 mod style;
 
 use crate::{
-    files, firewall,
+    files,
     language::Language,
     server::Server,
+    sharing::{Form, UserRow, http_url},
     startup,
-    state::{self, Account, CloseAction, Config, Mode, Password, Share, Shared, now},
+    state::{self, CloseAction, Config, Mode, Share, Shared},
 };
 use eframe::egui::*;
 use egui_phosphor::regular as ic;
@@ -17,20 +18,32 @@ use std::{
     num::NonZeroIsize,
     path::PathBuf,
     sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, AtomicU8, Ordering},
+        Arc,
+        atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
 };
 
+#[cfg(windows)]
+use crate::firewall;
+#[cfg(windows)]
+use std::sync::{Mutex, atomic::AtomicU8};
+#[cfg(windows)]
+use tray_icon::TrayIconEvent;
+
+#[cfg(windows)]
 const FW_UNKNOWN: u8 = 0;
+#[cfg(windows)]
 const FW_CHECKING: u8 = 1;
+#[cfg(windows)]
 const FW_ALLOWED: u8 = 2;
+#[cfg(windows)]
 const FW_MISSING: u8 = 3;
+#[cfg(windows)]
 const FW_BUSY: u8 = 4;
 use style::*;
 use tray_icon::{
-    TrayIcon, TrayIconBuilder, TrayIconEvent,
+    TrayIcon, TrayIconBuilder,
     menu::{Menu, MenuEvent, MenuItem},
 };
 
@@ -46,82 +59,9 @@ enum Dialog {
     },
     Remove(String),
     Close(bool),
+    #[cfg(windows)]
     Firewall,
 }
-struct Form {
-    id: Option<String>,
-    name: String,
-    paths: Vec<PathBuf>,
-    mode: Mode,
-    expiry: Option<u64>,
-    password: String,
-    clear_password: bool,
-    max_mb: String,
-    directory: bool,
-    named: bool,
-    file_alias: String,
-    listed: Option<bool>,
-    users: Vec<UserRow>,
-}
-#[derive(Default)]
-struct UserRow {
-    name: String,
-    password: String,
-    saved: Option<Password>,
-    writable: bool,
-}
-impl Form {
-    fn on_home(&self, old: Option<&Share>) -> bool {
-        self.directory
-            && self.named
-            && self.listed.unwrap_or(
-                self.mode != Mode::Private
-                    && self.password.is_empty()
-                    && (self.clear_password || old.is_none_or(|s| s.password.is_none())),
-            )
-    }
-
-    fn accounts(&self, lang: Language) -> Result<Vec<Account>, String> {
-        if self.mode == Mode::Private && self.users.is_empty() {
-            return Err("关闭访客访问前，请至少添加一个用户。".into());
-        }
-        let mut seen = std::collections::HashSet::new();
-        let mut accounts = Vec::new();
-        for (i, row) in self.users.iter().enumerate() {
-            let name = row.name.trim();
-            if name.is_empty()
-                || name.chars().any(char::is_control)
-                || name.chars().count() > 32
-                || name == "访客"
-            {
-                return Err(lang.with(
-                    "请填写第 {} 行的用户名，限 32 个字符，不能使用“访客”。",
-                    i + 1,
-                ));
-            }
-            if !seen.insert(name.to_lowercase()) {
-                return Err(lang.with("用户名“{}”重复了。", name));
-            }
-            let password = if row.password.is_empty() {
-                row.saved
-                    .clone()
-                    .ok_or_else(|| lang.with("请为“{}”设置登录密码。", name))?
-            } else {
-                if row.password.trim().chars().count() < 6 {
-                    return Err(lang.with("用户“{}”的密码至少需要 6 个字符。", name));
-                }
-                Password::new(&row.password)
-            };
-            accounts.push(Account {
-                name: name.into(),
-                writable: row.writable,
-                password,
-            });
-        }
-        Ok(accounts)
-    }
-}
-
 pub struct Desktop {
     db: Shared,
     rt: tokio::runtime::Runtime,
@@ -129,9 +69,14 @@ pub struct Desktop {
     tray: Option<Tray>,
     tray_enabled: bool,
     start_in_tray: bool,
+    #[cfg(target_os = "macos")]
+    login_deadline: Option<Instant>,
     quitting: Arc<AtomicBool>,
+    #[cfg(windows)]
     fw_state: Arc<AtomicU8>,
+    #[cfg(windows)]
     fw_prompted: bool,
+    #[cfg(windows)]
     fw_notice: Arc<Mutex<Option<String>>>,
     notice: Option<(String, Instant)>,
     error: String,
@@ -151,12 +96,25 @@ impl Tray {
     fn translate(&self, lang: Language) {
         self.show.set_text(lang.tr("打开 RustShare"));
         self.quit.set_text(lang.tr("停止服务并退出"));
+        #[cfg(windows)]
         let tip = format!("RustShare {} · {}", crate::APP_VERSION, lang.tr("双击打开"));
+        #[cfg(target_os = "macos")]
+        let tip = format!("RustShare {}", crate::APP_VERSION);
         let _ = self.icon.set_tooltip(Some(tip));
     }
 }
 
-fn tray(ctx: &Context, quitting: Arc<AtomicBool>, window: NonZeroIsize) -> Option<Tray> {
+fn tray(ctx: &Context, quitting: Arc<AtomicBool>, window: Option<NonZeroIsize>) -> Option<Tray> {
+    #[cfg(windows)]
+    let window = window?;
+    #[cfg(target_os = "macos")]
+    {
+        let _ = window;
+        if cfg!(test) || objc2::MainThreadMarker::new().is_none() {
+            return None;
+        }
+    }
+    #[cfg(windows)]
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         PostMessageW, SW_RESTORE, ShowWindowAsync, WM_CLOSE, WM_PAINT,
     };
@@ -167,7 +125,7 @@ fn tray(ctx: &Context, quitting: Arc<AtomicBool>, window: NonZeroIsize) -> Optio
     let icon = tray_icon::Icon::from_rgba(crate::MARK.to_vec(), 64, 64).ok()?;
     let tray = TrayIconBuilder::new()
         .with_icon(icon)
-        .with_menu_on_left_click(false)
+        .with_menu_on_left_click(cfg!(target_os = "macos"))
         .with_menu(Box::new(menu))
         .build()
         .ok()?;
@@ -176,6 +134,14 @@ fn tray(ctx: &Context, quitting: Arc<AtomicBool>, window: NonZeroIsize) -> Optio
         // A hidden window may receive no redraws, so wake it before asking
         // egui to update the viewport. The tray belongs to this root window.
         // SAFETY: the HWND comes from eframe, and is used only by its tray events.
+        #[cfg(target_os = "macos")]
+        if let Some(main) = objc2::MainThreadMarker::new() {
+            let app = objc2_app_kit::NSApplication::sharedApplication(main);
+            app.unhide(None);
+            #[allow(deprecated)]
+            app.activateIgnoringOtherApps(true);
+        }
+        #[cfg(windows)]
         unsafe {
             ShowWindowAsync(window.get() as _, SW_RESTORE);
         }
@@ -192,6 +158,12 @@ fn tray(ctx: &Context, quitting: Arc<AtomicBool>, window: NonZeroIsize) -> Optio
             // eframe processes the close request on the next frame. Trigger
             // that frame even while the native window is hidden.
             // SAFETY: both messages target our root HWND and take no pointers.
+            #[cfg(target_os = "macos")]
+            {
+                res();
+                ctx.send_viewport_cmd(ViewportCommand::Close);
+            }
+            #[cfg(windows)]
             unsafe {
                 if PostMessageW(window.get() as _, WM_CLOSE, 0, 0) == 0 {
                     ctx.send_viewport_cmd(ViewportCommand::Close);
@@ -203,6 +175,7 @@ fn tray(ctx: &Context, quitting: Arc<AtomicBool>, window: NonZeroIsize) -> Optio
             res()
         }
     }));
+    #[cfg(windows)]
     TrayIconEvent::set_event_handler(Some(move |e| {
         if matches!(e, TrayIconEvent::DoubleClick { .. }) {
             restore()
@@ -230,7 +203,7 @@ impl Desktop {
             TextureOptions::LINEAR,
         );
         let quitting = Arc::new(AtomicBool::new(false));
-        let tray = window.and_then(|window| tray(ctx, quitting.clone(), window));
+        let tray = tray(ctx, quitting.clone(), window);
         if let Some(tray) = &tray {
             tray.translate(db.config.read().unwrap().language);
         }
@@ -242,13 +215,18 @@ impl Desktop {
             tray,
             tray_enabled,
             start_in_tray: launch == startup::Mode::Tray,
+            #[cfg(target_os = "macos")]
+            login_deadline: None,
             quitting,
+            #[cfg(windows)]
             fw_state: Arc::new(AtomicU8::new(if cfg!(test) {
                 FW_ALLOWED
             } else {
                 FW_UNKNOWN
             })),
+            #[cfg(windows)]
             fw_prompted: false,
+            #[cfg(windows)]
             fw_notice: Arc::new(Mutex::new(None)),
             logo,
             history: false,
@@ -258,16 +236,24 @@ impl Desktop {
             error: String::new(),
         };
         let cfg = app.config();
-        if cfg.running
-            && cfg.shares.iter().any(Share::active)
-            && let Err(e) = app.activate(&cfg)
-        {
-            app.network();
-            app.error = e;
+        if cfg.running && cfg.shares.iter().any(Share::active) {
+            #[cfg(target_os = "macos")]
+            if launch != startup::Mode::Off && !state::addresses().contains(&cfg.ip) {
+                // Wait for Wi-Fi without blocking the AppKit event loop.
+                app.login_deadline = Some(Instant::now() + Duration::from_secs(45));
+                return app;
+            }
+            app.restore_service(&cfg);
         }
         #[cfg(feature = "preview")]
         app.preview();
         app
+    }
+    fn restore_service(&mut self, cfg: &Config) {
+        if let Err(e) = self.activate(cfg) {
+            self.network();
+            self.error = e;
+        }
     }
     fn config(&self) -> Config {
         self.db.config.read().unwrap().clone()
@@ -303,6 +289,14 @@ impl Desktop {
         });
     }
     fn hide_to_tray(&self, ctx: &Context) {
+        #[cfg(all(target_os = "macos", not(test)))]
+        {
+            let _ = ctx;
+            if let Some(main) = objc2::MainThreadMarker::new() {
+                objc2_app_kit::NSApplication::sharedApplication(main).hide(None);
+            }
+        }
+        #[cfg(any(windows, test))]
         ctx.send_viewport_cmd(ViewportCommand::Visible(false));
     }
     fn exit(&self, ctx: &Context) {
@@ -316,6 +310,7 @@ impl Desktop {
             self.notify(cfg.language.with("保存设置失败：{}", e));
         }
     }
+    #[cfg(windows)]
     fn check_firewall(&self, ctx: &Context) {
         if self
             .fw_state
@@ -336,6 +331,7 @@ impl Desktop {
             ctx.request_repaint();
         });
     }
+    #[cfg(windows)]
     fn request_firewall(&self, ctx: &Context) {
         let prev = self.fw_state.swap(FW_BUSY, Ordering::SeqCst);
         if prev == FW_BUSY {
@@ -396,21 +392,32 @@ impl Desktop {
             return Err("原来的网卡地址不可用，请选择当前网络。".into());
         }
         let next = Server::start(&self.rt, self.db.clone(), addr)?;
+        self.stop_service();
         self.server = Some(next);
         Ok(())
     }
+    fn stop_service(&mut self) {
+        if let Some(server) = self.server.take() {
+            self.rt.block_on(server.stop());
+        }
+    }
     fn apply(&mut self, cfg: Config) -> Result<(), String> {
+        #[cfg(target_os = "macos")]
+        {
+            self.login_deadline = None;
+            self.start_in_tray = false;
+        }
         let online = cfg.running && cfg.shares.iter().any(Share::active);
         if online {
             self.activate(&cfg)?
         }
         let lang = cfg.language;
         if let Err(e) = self.db.save(cfg) {
-            self.server = None;
+            self.stop_service();
             return Err(lang.with("无法保存配置，已停止服务。{}", e));
         }
         if !online {
-            self.server = None
+            self.stop_service();
         }
         Ok(())
     }
@@ -424,150 +431,16 @@ impl Desktop {
         if paths.is_empty() {
             return;
         }
-        let folder = paths.len() == 1 && paths[0].is_dir();
-        let name = if paths.len() == 1 {
-            files::label(&paths[0])
-        } else {
-            self.config().language.with("{} 个共享项目", paths.len())
-        };
         self.error.clear();
-        self.dialog = Some(Dialog::Edit(Form {
-            id: None,
-            name,
-            paths,
-            mode,
-            expiry: Some(if mode == Mode::Inbox {
-                86400
-            } else if folder {
-                0
-            } else {
-                3600
-            }),
-            password: String::new(),
-            clear_password: false,
-            max_mb: "2048".into(),
-            directory: folder && mode != Mode::Inbox,
-            named: folder && mode != Mode::Inbox,
-            file_alias: String::new(),
-            listed: None,
-            users: vec![],
-        }));
+        self.dialog = Some(Dialog::Edit(Form::new(paths, mode, self.config().language)));
     }
     fn edit(&mut self, s: &Share) {
         self.error.clear();
-        self.dialog = Some(Dialog::Edit(Form {
-            id: Some(s.id.clone()),
-            name: s.name.clone(),
-            paths: s.paths.clone(),
-            mode: s.mode,
-            expiry: None,
-            password: String::new(),
-            clear_password: false,
-            max_mb: s.max_mb.to_string(),
-            directory: s.folder && s.mode != Mode::Inbox,
-            named: s.directory_alias().is_some(),
-            file_alias: if s.folder {
-                String::new()
-            } else {
-                s.link_alias().unwrap_or_default().to_owned()
-            },
-            listed: if s.listed && s.mode != Mode::Private && s.password.is_none() {
-                None
-            } else {
-                Some(s.listed)
-            },
-            users: s
-                .accounts
-                .iter()
-                .map(|a| UserRow {
-                    name: a.name.clone(),
-                    saved: Some(a.password.clone()),
-                    writable: a.writable,
-                    password: String::new(),
-                })
-                .collect(),
-        }))
+        self.dialog = Some(Dialog::Edit(Form::edit(s)));
     }
     fn submit(&mut self, f: &Form) -> Result<(), String> {
         let mut cfg = self.config();
-        let old = cfg
-            .shares
-            .iter()
-            .find(|s| Some(&s.id) == f.id.as_ref())
-            .cloned();
-        let paths = files::prepare(&f.paths, &self.db.dir, cfg.language)?;
-        let folder = paths.len() == 1 && paths[0].is_dir();
-        if !folder && (f.directory || f.mode != Mode::Read) {
-            return Err("请选择一个文件夹来接收文件。".into());
-        }
-        if f.name.trim().is_empty() {
-            return Err("请填写分享名称。".into());
-        }
-        let id = f.id.clone().unwrap_or_else(state::token);
-        let alias = if folder {
-            (f.directory && f.named).then(|| cfg.alias_for(&id, f.name.trim()))
-        } else {
-            cfg.file_alias(&id, &f.file_alias)?
-        };
-        if f.mode != Mode::Private
-            && !f.password.is_empty()
-            && f.password.trim().chars().count() < 4
-        {
-            return Err("访问密码至少需要 4 个字符。".into());
-        }
-        let max_mb = if !folder {
-            2048
-        } else {
-            f.max_mb
-                .parse::<u64>()
-                .ok()
-                .filter(|m| (1..=1_048_576).contains(m))
-                .ok_or("单文件上限请填 1 到 1048576 之间的整数。")?
-        };
-        let expires = match f.expiry {
-            None => old.as_ref().map_or(0, |s| s.expires),
-            Some(0) => 0,
-            Some(seconds) => now() + seconds,
-        };
-        if expires > 0 && expires <= now() {
-            return Err("原链接已过期，请重新选择有效期。".into());
-        }
-        let accounts = f.accounts(cfg.language)?;
-        let password = if f.mode == Mode::Private {
-            None
-        } else if !f.password.is_empty() {
-            Some(Password::new(&f.password))
-        } else if f.clear_password {
-            None
-        } else {
-            old.as_ref().and_then(|s| s.password.clone())
-        };
-        let share = Share {
-            id: id.clone(),
-            name: f.name.trim().into(),
-            alias,
-            listed: f.on_home(old.as_ref()),
-            paths,
-            mode: f.mode,
-            folder,
-            password,
-            accounts,
-            expires,
-            max_mb,
-            enabled: true,
-        };
-        // Creating a new link must not silently resume links the user stopped.
-        if !cfg.running {
-            for s in &mut cfg.shares {
-                s.enabled = false
-            }
-        }
-        cfg.shares.retain(|s| s.id != id);
-        if cfg.shares.iter().any(|other| share.overlaps(other)) {
-            return Err("收件箱和其他分享的目录不能重复或互相包含。".into());
-        }
-        cfg.shares.insert(0, share);
-        cfg.running = true;
+        let id = f.apply(&mut cfg, &self.db.dir, true)?;
         self.apply(cfg)?;
         self.history = false;
         self.filter = 0;
@@ -619,13 +492,6 @@ impl Desktop {
         }
     }
 }
-fn http_url(addr: SocketAddr, path: &str) -> String {
-    if addr.port() == 80 {
-        format!("http://{}{path}", addr.ip())
-    } else {
-        format!("http://{addr}{path}")
-    }
-}
 impl eframe::App for Desktop {
     fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
         self.render(ctx)
@@ -664,27 +530,47 @@ impl Desktop {
             ctx.request_repaint();
         }
         let cfg = self.config();
-        if std::mem::take(&mut self.start_in_tray) && self.tray_enabled && self.dialog.is_none() {
+        #[cfg(target_os = "macos")]
+        if let Some(deadline) = self.login_deadline
+            && (Instant::now() >= deadline || state::addresses().contains(&cfg.ip))
+        {
+            self.login_deadline = None;
+            if cfg.running && cfg.shares.iter().any(Share::active) {
+                self.restore_service(&cfg);
+            }
+        }
+        #[cfg(windows)]
+        let ready = true;
+        #[cfg(target_os = "macos")]
+        let ready = self.login_deadline.is_none() && (cfg!(test) || ctx.cumulative_frame_nr() > 0);
+        if ready
+            && std::mem::take(&mut self.start_in_tray)
+            && self.tray_enabled
+            && self.dialog.is_none()
+        {
             self.hide_to_tray(ctx);
         }
         self.handle_close(ctx, &cfg);
-        let fw_msg = self.fw_notice.lock().unwrap().take();
-        if let Some(msg) = fw_msg {
-            self.notify(msg);
-        }
-        if !cfg!(test) && self.server.is_some() && !cfg.ip.is_loopback() {
-            match self.fw_state.load(Ordering::SeqCst) {
-                FW_UNKNOWN => self.check_firewall(ctx),
-                FW_MISSING if !self.fw_prompted && self.dialog.is_none() => {
-                    self.fw_prompted = true;
-                    self.error.clear();
-                    self.dialog = Some(Dialog::Firewall);
+        #[cfg(windows)]
+        {
+            let fw_msg = self.fw_notice.lock().unwrap().take();
+            if let Some(msg) = fw_msg {
+                self.notify(msg);
+            }
+            if !cfg!(test) && self.server.is_some() && !cfg.ip.is_loopback() {
+                match self.fw_state.load(Ordering::SeqCst) {
+                    FW_UNKNOWN => self.check_firewall(ctx),
+                    FW_MISSING if !self.fw_prompted && self.dialog.is_none() => {
+                        self.fw_prompted = true;
+                        self.error.clear();
+                        self.dialog = Some(Dialog::Firewall);
+                    }
+                    _ => {}
                 }
-                _ => {}
             }
         }
         if self.server.is_some() && !cfg.shares.iter().any(Share::active) {
-            self.server = None
+            self.stop_service();
         }
         if self.server.as_ref().is_some_and(|s| !s.alive()) {
             self.server = None;
@@ -728,7 +614,7 @@ impl Desktop {
             let r = ctx.content_rect().shrink(14.);
             let p = ctx.layer_painter(LayerId::new(Order::Foreground, Id::new("drop")));
             p.rect_filled(r, 20, Color32::from_rgba_unmultiplied(227, 248, 241, 246));
-            p.rect_stroke(r, 20, Stroke::new(2., TEAL), StrokeKind::Inside);
+            p.rect_stroke(r, 20, Stroke::new(2_f32, TEAL), StrokeKind::Inside);
             p.text(
                 r.center(),
                 Align2::CENTER_CENTER,
@@ -772,7 +658,7 @@ impl Desktop {
                     f.users.push(UserRow {
                         name: name.into(),
                         writable,
-                        saved: Some(Password::dummy()),
+                        saved: Some(state::Password::dummy()),
                         ..Default::default()
                     })
                 }
@@ -798,7 +684,7 @@ impl Desktop {
                 listed: mode != Mode::Inbox,
                 paths: vec![dunce::canonicalize(dir).unwrap()],
                 mode,
-                expires: if life == 0 { 0 } else { now() + life },
+                expires: if life == 0 { 0 } else { state::now() + life },
                 max_mb: 64,
                 folder: true,
                 password: None,
@@ -1019,6 +905,81 @@ mod tests {
         click(&mut app, &ctx, 952., 36.);
         assert_eq!(selected(&app), startup::Mode::Off);
     }
+
+    #[test]
+    fn network_dialog_port_guidance_and_validation() {
+        fn collect_texts(shape: &Shape, out: &mut Vec<(String, Pos2)>) {
+            match shape {
+                Shape::Text(t) => out.push((
+                    t.galley.text().to_owned(),
+                    t.visual_bounding_rect().center(),
+                )),
+                Shape::Vec(items) => {
+                    for s in items {
+                        collect_texts(s, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let store = state::Store::load(tmp.path().join("prefs")).unwrap();
+        let ctx = Context::default();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let mut app = Desktop::new(&ctx, store, rt, None, startup::Mode::Off);
+        app.dialog = Some(Dialog::Network {
+            ip: Ipv4Addr::LOCALHOST,
+            port: "0".into(),
+            options: vec![Ipv4Addr::LOCALHOST],
+            close_action: CloseAction::Ask,
+            startup: Err("test".into()),
+        });
+        render(&mut app, &ctx, vec![], vec![]);
+        let out = ctx.run(
+            RawInput {
+                screen_rect: Some(area(0., 0., 1000., 680.)),
+                ..Default::default()
+            },
+            |c| app.render(c),
+        );
+        let mut texts = Vec::new();
+        for clipped in &out.shapes {
+            collect_texts(&clipped.shape, &mut texts);
+        }
+        #[cfg(target_os = "macos")]
+        assert!(texts.iter().any(|(t, _)| t.contains("1024")), "{texts:?}");
+        #[cfg(windows)]
+        assert!(texts.iter().any(|(t, _)| t.contains("80")), "{texts:?}");
+        let save_pos = texts
+            .iter()
+            .find_map(|(t, pos)| (t == "保存设置").then_some(*pos))
+            .expect("missing save button");
+        click(&mut app, &ctx, save_pos.x, save_pos.y);
+        assert!(matches!(app.dialog, Some(Dialog::Network { .. })));
+        #[cfg(target_os = "macos")]
+        assert!(app.error.contains("1024"), "{}", app.error);
+        #[cfg(windows)]
+        assert!(app.error.contains("65535"), "{}", app.error);
+
+        app.error.clear();
+        app.dialog = Some(Dialog::Network {
+            ip: Ipv4Addr::LOCALHOST,
+            port: "80".into(),
+            options: vec![Ipv4Addr::LOCALHOST],
+            close_action: CloseAction::Ask,
+            startup: Err("test".into()),
+        });
+        render(&mut app, &ctx, vec![], vec![]);
+        if std::net::TcpListener::bind("127.0.0.1:80")
+            .err()
+            .is_some_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied)
+        {
+            click(&mut app, &ctx, save_pos.x, save_pos.y);
+            assert!(matches!(app.dialog, Some(Dialog::Network { .. })));
+            assert!(app.error.contains("1024"), "{}", app.error);
+            assert_eq!(app.config().port, 8787);
+        }
+    }
     #[test]
     fn file_link_flow() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1125,6 +1086,28 @@ mod tests {
     }
 
     #[test]
+    fn pause_releases_listener_before_resume() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = state::Store::load(tmp.path().join("prefs")).unwrap();
+        // A single-thread runtime cannot process a pending abort in the background.
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let mut app = Desktop::new(&Context::default(), store, rt, None, startup::Mode::Off);
+        let mut cfg = Config {
+            ip: Ipv4Addr::LOCALHOST,
+            port: 0,
+            ..Default::default()
+        };
+        app.activate(&cfg).unwrap();
+        cfg.port = app.server.as_ref().unwrap().addr.port();
+        app.apply(cfg.clone()).unwrap();
+        assert!(app.server.is_none());
+        app.activate(&cfg).unwrap();
+    }
+
+    #[test]
     fn desktop_flow() {
         let tmp = tempfile::tempdir().unwrap();
         let store = state::Store::load(tmp.path().join("prefs")).unwrap();
@@ -1201,7 +1184,7 @@ mod tests {
         assert!(!app.config().shares[0].enabled);
         assert!(app.server.is_none());
         click(&mut app, &ctx, 723., 367.);
-        assert!(app.config().shares[0].enabled);
+        assert!(app.config().shares[0].enabled, "{}", app.error);
         assert!(app.server.is_some(), "{}", app.error);
         assert_eq!(app.rt.block_on(get()), "from desktop");
         click(&mut app, &ctx, 863., 367.);

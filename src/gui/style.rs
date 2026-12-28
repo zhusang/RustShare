@@ -1,5 +1,6 @@
 use crate::language::Language;
 use eframe::egui::*;
+#[cfg(windows)]
 use std::path::PathBuf;
 pub const BG: Color32 = rgb(244, 247, 249);
 pub const INK: Color32 = rgb(23, 41, 66);
@@ -19,8 +20,57 @@ pub const fn rgb(r: u8, g: u8, b: u8) -> Color32 {
 pub fn area(x: f32, y: f32, w: f32, h: f32) -> Rect {
     Rect::from_min_size(pos2(x, y), vec2(w, h))
 }
+#[cfg(target_os = "macos")]
+fn mac_fonts(fonts: &mut FontDefinitions, bold: FontFamily) {
+    // Collections contain several weights and languages. Select a face with
+    // the desired glyph instead of assuming that the first is suitable.
+    for (sample, choices) in [
+        ('한', &["AppleSDGothicNeo.ttc", "AppleGothic.ttf"][..]),
+        (
+            'あ',
+            &["ヒラギノ角ゴシック W3.ttc", "Hiragino Sans GB.ttc"][..],
+        ),
+        (
+            '简',
+            &["PingFang.ttc", "STHeiti Light.ttc", "Hiragino Sans GB.ttc"][..],
+        ),
+    ] {
+        for file in choices {
+            let Ok(bytes) = std::fs::read(std::path::Path::new("/System/Library/Fonts").join(file))
+            else {
+                continue;
+            };
+            let faces: Vec<_> = (0..ttf_parser::fonts_in_collection(&bytes).unwrap_or(1))
+                .filter_map(|index| {
+                    let face = ttf_parser::Face::parse(&bytes, index).ok()?;
+                    face.glyph_index(sample)?;
+                    Some((index, face.weight().to_number()))
+                })
+                .collect();
+            if faces.is_empty() {
+                continue;
+            }
+            for (family, weight) in [(FontFamily::Proportional, 400), (bold.clone(), 600)] {
+                let &(index, _) = faces
+                    .iter()
+                    .min_by_key(|(_, w)| w.abs_diff(weight))
+                    .unwrap();
+                let key = format!("{file}-{index}");
+                fonts.font_data.entry(key.clone()).or_insert_with(|| {
+                    let mut face = FontData::from_owned(bytes.clone());
+                    face.index = index;
+                    face.into()
+                });
+                fonts.families.get_mut(&family).unwrap().insert(0, key);
+            }
+            break;
+        }
+    }
+}
+
 pub fn init(ctx: &Context) {
     let mut fonts = FontDefinitions::default();
+    #[cfg(windows)]
     let root =
         PathBuf::from(std::env::var_os("WINDIR").unwrap_or("C:\\Windows".into())).join("Fonts");
     let bold = FontFamily::Name("bold".into());
@@ -33,6 +83,7 @@ pub fn init(ctx: &Context) {
     let fallback = fonts.families[&FontFamily::Proportional].clone();
     fonts.families.insert(bold.clone(), fallback);
     // Keep all four language names and mixed-script file names readable.
+    #[cfg(windows)]
     for (family, files) in [
         (
             FontFamily::Proportional,
@@ -59,6 +110,8 @@ pub fn init(ctx: &Context) {
             }
         }
     }
+    #[cfg(target_os = "macos")]
+    mac_fonts(&mut fonts, bold);
     ctx.set_fonts(fonts);
     ctx.set_theme(ThemePreference::Light);
     ctx.all_styles_mut(|s| {
@@ -74,12 +127,12 @@ pub fn init(ctx: &Context) {
         s.visuals.panel_fill = BG;
         s.visuals.extreme_bg_color = W;
         s.visuals.selection.bg_fill = MINT;
-        s.visuals.selection.stroke = Stroke::new(1., TEAL);
+        s.visuals.selection.stroke = Stroke::new(1_f32, TEAL);
         s.visuals.widgets.inactive.weak_bg_fill = BG;
-        s.visuals.widgets.inactive.bg_stroke = Stroke::new(1., LINE);
+        s.visuals.widgets.inactive.bg_stroke = Stroke::new(1_f32, LINE);
         s.visuals.widgets.hovered.weak_bg_fill = MINT;
-        s.visuals.widgets.hovered.bg_stroke = Stroke::new(1., TEAL);
-        s.visuals.widgets.active.bg_stroke = Stroke::new(1., TEAL);
+        s.visuals.widgets.hovered.bg_stroke = Stroke::new(1_f32, TEAL);
+        s.visuals.widgets.active.bg_stroke = Stroke::new(1_f32, TEAL);
         for w in [
             &mut s.visuals.widgets.inactive,
             &mut s.visuals.widgets.hovered,
@@ -90,11 +143,17 @@ pub fn init(ctx: &Context) {
     })
 }
 pub fn card(ui: &Ui, r: Rect, radius: u8, color: Color32, edge: Color32) {
-    ui.painter()
-        .rect(r, radius, color, Stroke::new(1., edge), StrokeKind::Inside);
+    ui.painter().rect(
+        r,
+        radius,
+        color,
+        Stroke::new(1_f32, edge),
+        StrokeKind::Inside,
+    );
 }
 pub fn line(ui: &Ui, x: f32, y: f32, width: f32) {
-    ui.painter().hline(x..=x + width, y, Stroke::new(1., LINE));
+    ui.painter()
+        .hline(x..=x + width, y, Stroke::new(1_f32, LINE));
 }
 fn font(size: f32, bold: bool) -> FontId {
     if bold {

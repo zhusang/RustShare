@@ -1,18 +1,27 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod files;
+#[cfg(windows)]
 mod firewall;
+#[cfg(not(target_os = "linux"))]
 mod gui;
 mod language;
+#[cfg(target_os = "linux")]
+mod linux;
 mod server;
+mod sharing;
+#[cfg(not(target_os = "linux"))]
 mod startup;
 mod state;
 
+#[cfg(windows)]
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 const APP_VERSION: &str = concat!("v", env!("CARGO_PKG_VERSION"));
+#[cfg(not(target_os = "linux"))]
 const MARK: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/mark.rgba"));
 
+#[cfg(not(target_os = "linux"))]
 fn launch() -> Result<(), String> {
     let base = directories::BaseDirs::new().ok_or("无法找到应用数据目录")?;
     let dir = base.data_local_dir().join("RustShare");
@@ -21,7 +30,9 @@ fn launch() -> Result<(), String> {
         .map(std::path::PathBuf::from)
         .unwrap_or(dir);
     let store = state::Store::load(dir)?;
+    #[cfg(windows)]
     let launch = startup::Mode::launch_mode();
+    #[cfg(windows)]
     if launch != startup::Mode::Off {
         startup::wait_for_network(&store.config.read().unwrap());
     }
@@ -49,6 +60,9 @@ fn launch() -> Result<(), String> {
         "RustShare",
         options,
         Box::new(move |cc| {
+            #[cfg(target_os = "macos")]
+            let (launch, window) = (startup::Mode::launch_mode(), None);
+            #[cfg(windows)]
             let window = cc.window_handle().ok().and_then(|h| match h.as_raw() {
                 RawWindowHandle::Win32(w) => Some(w.hwnd),
                 _ => None,
@@ -64,6 +78,7 @@ fn launch() -> Result<(), String> {
     )
     .map_err(|e| e.to_string())
 }
+#[cfg(not(target_os = "linux"))]
 fn main() {
     if let Err(e) = launch() {
         rfd::MessageDialog::new()
@@ -71,5 +86,16 @@ fn main() {
             .set_description(e)
             .set_level(rfd::MessageLevel::Error)
             .show();
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn main() -> std::process::ExitCode {
+    match linux::run() {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("RustShare: {error}");
+            std::process::ExitCode::FAILURE
+        }
     }
 }

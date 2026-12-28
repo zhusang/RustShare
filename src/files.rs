@@ -51,6 +51,10 @@ fn allowed(meta: &Metadata) -> bool {
     if !meta.is_file() && !meta.is_dir() {
         return false;
     }
+    #[cfg(target_os = "linux")]
+    if crate::linux::is_config_dir(meta) {
+        return false;
+    }
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;

@@ -48,8 +48,17 @@ fn mark(size: u32) -> Vec<u8> {
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    let target = env::var("CARGO_CFG_TARGET_OS").unwrap();
+    if target == "linux" {
+        return;
+    }
     fs::write(out.join("mark.rgba"), mark(64)).unwrap();
-    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
+    if target == "macos" {
+        // The packaging job builds the icon set from this same application mark.
+        fs::write(out.join("mac-icon.rgba"), mark(1024)).unwrap();
+        return;
+    }
+    if target != "windows" {
         return;
     }
     let sizes = [16u32, 32, 48, 64, 128];

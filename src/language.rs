@@ -19,8 +19,10 @@ pub enum Language {
 }
 
 impl Language {
+    #[cfg(any(not(target_os = "linux"), test))]
     pub const ALL: [Self; 4] = [Self::Zh, Self::En, Self::Ja, Self::Ko];
 
+    #[cfg(not(target_os = "linux"))]
     pub fn name(self) -> &'static str {
         match self {
             Self::Zh => "简体中文",
@@ -31,6 +33,26 @@ impl Language {
     }
 
     pub fn tr(self, source: &str) -> &str {
+        #[cfg(target_os = "macos")]
+        let source = match source {
+            "开机自启" => "登录时启动",
+            "登录后缩小到托盘" => "登录后隐藏到菜单栏",
+            "缩小到托盘" => "隐藏到菜单栏",
+            "隐藏到系统托盘，继续共享" => "隐藏到菜单栏，继续共享",
+            "关闭窗口将缩小到托盘，继续共享" => "关闭窗口将隐藏到菜单栏，继续共享",
+            "关闭窗口可选择缩小到托盘或退出" => "关闭窗口可选择隐藏到菜单栏或退出",
+            "关闭窗口将停止共享，可点击右上角隐藏到托盘" => {
+                "关闭将停止共享，点击右上角可隐藏到菜单栏"
+            }
+            "要缩小到系统托盘还是直接退出？" => "要隐藏到菜单栏还是直接退出？",
+            "缩小到托盘可继续后台共享，直接退出将停止服务。" => {
+                "隐藏到菜单栏可继续共享，退出将停止服务。"
+            }
+            "缩小到托盘后，双击右下角托盘图标可随时恢复窗口。" => {
+                "隐藏后，可从顶部菜单栏重新打开窗口。"
+            }
+            _ => source,
+        };
         let column = match self {
             Self::Zh => return source,
             Self::En => 0,
@@ -44,6 +66,7 @@ impl Language {
         self.tr(source).replacen("{}", &value.to_string(), 1)
     }
 
+    #[cfg(not(target_os = "linux"))]
     pub fn window_title(self) -> String {
         format!(
             "RustShare {}  ·  {}",

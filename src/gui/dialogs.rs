@@ -32,6 +32,7 @@ impl Desktop {
             ),
             Dialog::Remove(_) => ("remove", lang.tr("移除分享"), 440., 218.),
             Dialog::Close(_) => ("close", lang.tr("关闭 RustShare"), 440., 240.),
+            #[cfg(windows)]
             Dialog::Firewall => ("firewall", lang.tr("允许通过防火墙"), 450., 234.),
             Dialog::Link(None, _) => ("qr", lang.tr("共享首页"), 460., 510.),
             Dialog::Link(..) => ("qr", lang.tr("扫码访问"), 460., 510.),
@@ -289,6 +290,13 @@ impl Desktop {
                                         ui.selectable_value(&mut setting.mode, mode, lang.tr(mode.label()));
                                     }
                                 });
+                                #[cfg(target_os = "macos")]
+                                if setting.approval_pending {
+                                    (lang.tr("请在系统设置的登录项中允许 RustShare。"), GOLD)
+                                } else {
+                                    (lang.tr("仅当前用户登录后恢复已启用的共享。"), GRAY)
+                                }
+                                #[cfg(windows)]
                                 if setting.moved && setting.mode != Off {
                                     (lang.tr("启动项指向旧位置，保存后将改用当前程序。"), GOLD)
                                 } else {
@@ -303,43 +311,51 @@ impl Desktop {
                         };
                         fit(ui, pos2(x, y + 178.), width, tip, 12.5, tone, false);
                         ui.interact(area(x,y+164.,width,26.),ui.id().with("startup_note"),Sense::hover()).on_hover_text(tip);
-                        text(ui, x, y + 218., lang.tr("Windows 防火墙"), 14., INK);
-                        let fw = self.fw_state.load(Ordering::SeqCst);
-                        if fw == FW_UNKNOWN && !cfg!(test) {
-                            self.check_firewall(ctx);
+                        #[cfg(windows)]
+                        {
+                            text(ui, x, y + 218., lang.tr("Windows 防火墙"), 14., INK);
+                            let fw = self.fw_state.load(Ordering::SeqCst);
+                            if fw == FW_UNKNOWN && !cfg!(test) {
+                                self.check_firewall(ctx);
+                            }
+                            let (fw_text, fw_tone, fw_btn) = match fw {
+                                FW_ALLOWED => (lang.tr("已放行，局域网设备可正常访问"), TEAL, lang.tr("重新放行")),
+                                FW_MISSING => (lang.tr("未放行，其他设备可能无法访问"), GOLD, lang.tr("申请放行")),
+                                FW_BUSY => (lang.tr("正在等待系统管理员授权…"), GRAY, lang.tr("授权中…")),
+                                _ => (lang.tr("正在检测防火墙规则…"), GRAY, lang.tr("检测中…")),
+                            };
+                            let fw_box = area(x, y + 238., width - 118., 36.);
+                            card(ui, fw_box, 8, BG, BG);
+                            ui.painter()
+                                .circle_filled(fw_box.left_center() + vec2(14., 0.), 3.5, fw_tone);
+                            fit(
+                                ui,
+                                pos2(fw_box.min.x + 25., fw_box.center().y),
+                                fw_box.width() - 34.,
+                                fw_text,
+                                13.,
+                                fw_tone,
+                                false,
+                            );
+                            let fw_action = area(x + width - 108., y + 238., 108., 36.);
+                            if fw == FW_BUSY || fw == FW_CHECKING {
+                                card(ui, fw_action, 9, BG, LINE);
+                                center(ui, fw_action.center(), fw_btn, 13.5, GRAY, false);
+                            } else if btn(
+                                ui,
+                                fw_action,
+                                "",
+                                fw_btn,
+                                if fw == FW_MISSING { MINT } else { W },
+                                if fw == FW_MISSING { TEAL } else { INK },
+                            ) {
+                                self.request_firewall(ctx);
+                            }
                         }
-                        let (fw_text, fw_tone, fw_btn) = match fw {
-                            FW_ALLOWED => (lang.tr("已放行，局域网设备可正常访问"), TEAL, lang.tr("重新放行")),
-                            FW_MISSING => (lang.tr("未放行，其他设备可能无法访问"), GOLD, lang.tr("申请放行")),
-                            FW_BUSY => (lang.tr("正在等待系统管理员授权…"), GRAY, lang.tr("授权中…")),
-                            _ => (lang.tr("正在检测防火墙规则…"), GRAY, lang.tr("检测中…")),
-                        };
-                        let fw_box = area(x, y + 238., width - 118., 36.);
-                        card(ui, fw_box, 8, BG, BG);
-                        ui.painter()
-                            .circle_filled(fw_box.left_center() + vec2(14., 0.), 3.5, fw_tone);
-                        fit(
-                            ui,
-                            pos2(fw_box.min.x + 25., fw_box.center().y),
-                            fw_box.width() - 34.,
-                            fw_text,
-                            13.,
-                            fw_tone,
-                            false,
-                        );
-                        let fw_action = area(x + width - 108., y + 238., 108., 36.);
-                        if fw == FW_BUSY || fw == FW_CHECKING {
-                            card(ui, fw_action, 9, BG, LINE);
-                            center(ui, fw_action.center(), fw_btn, 13.5, GRAY, false);
-                        } else if btn(
-                            ui,
-                            fw_action,
-                            "",
-                            fw_btn,
-                            if fw == FW_MISSING { MINT } else { W },
-                            if fw == FW_MISSING { TEAL } else { INK },
-                        ) {
-                            self.request_firewall(ctx);
+                        #[cfg(target_os = "macos")]
+                        {
+                            text(ui, x, y + 218., lang.tr("局域网访问"), 14., INK);
+                            fit(ui, pos2(x, y + 250.), width, lang.tr("如系统提示，请允许 RustShare 接受传入连接。"), 13., GRAY, false);
                         }
                         let area_info = area(x, y + 288., width, 98.);
                         card(ui, area_info, 9, BG, BG);
@@ -360,11 +376,15 @@ impl Desktop {
                             13.,
                             GRAY,
                         );
+                        #[cfg(windows)]
+                        let port_tip = "使用空闲的 80 端口，链接中就可以省略端口号。";
+                        #[cfg(target_os = "macos")]
+                        let port_tip = "macOS 请使用 1024 到 65535 端口，默认 8787。";
                         text(
                             ui,
                             x + 36.,
                             y + 363.,
-                            lang.tr("使用空闲的 80 端口，链接中就可以省略端口号。"),
+                            lang.tr(port_tip),
                             13.,
                             TEAL,
                         );
@@ -373,24 +393,48 @@ impl Desktop {
                                 && n > 0
                                 && options.contains(ip)
                             {
-                                let mut next = cfg.clone();
-                                next.ip = *ip;
-                                next.port = n;
-                                next.close_action = *close_action;
-                                let save = || self.apply(next);
-                                let result = match startup {
-                                    Ok(setting) => setting.save_with(save),
-                                    Err(_) => save(),
+                                let addr = SocketAddr::from((*ip, n));
+                                let port_access = if self
+                                    .server
+                                    .as_ref()
+                                    .is_some_and(|s| s.addr == addr && s.alive())
+                                {
+                                    Ok(())
+                                } else {
+                                    crate::server::check_privileged_port(lang, addr)
                                 };
-                                match result {
-                                    Ok(()) => {
-                                        close = true;
-                                        self.notify(lang.tr("设置已保存"))
+                                if let Err(e) = port_access {
+                                    self.error = e;
+                                } else {
+                                    let mut next = cfg.clone();
+                                    next.ip = *ip;
+                                    next.port = n;
+                                    next.close_action = *close_action;
+                                    let save = || self.apply(next);
+                                    let result = match startup {
+                                        Ok(setting) => setting.save_with(save),
+                                        Err(_) => save(),
+                                    };
+                                    match result {
+                                        Ok(()) => {
+                                            close = true;
+                                            #[cfg(target_os = "macos")]
+                                            let message = if startup::Setting::load().is_ok_and(|s| s.approval_pending) {
+                                                "请在系统设置的登录项中允许 RustShare。"
+                                            } else { "设置已保存" };
+                                            #[cfg(windows)]
+                                            let message = "设置已保存";
+                                            self.notify(lang.tr(message))
+                                        }
+                                        Err(e) => self.error = e,
                                     }
-                                    Err(e) => self.error = e,
                                 }
                             } else {
-                                self.error = lang.tr("请选有效地址，端口范围为 1 到 65535。").into()
+                                #[cfg(windows)]
+                                let range_err = "请选有效地址，端口范围为 1 到 65535。";
+                                #[cfg(target_os = "macos")]
+                                let range_err = "请选有效地址，端口范围为 1024 到 65535。";
+                                self.error = lang.tr(range_err).into()
                             }
                         }
                     }
@@ -453,6 +497,7 @@ impl Desktop {
                             self.hide_to_tray(ctx);
                         }
                     }
+                    #[cfg(windows)]
                     Dialog::Firewall => {
                         fit(
                             ui,

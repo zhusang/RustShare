@@ -21,24 +21,33 @@ pub fn token() -> String {
     hex::encode(rand::random::<[u8; 16]>())
 }
 
-pub fn addresses() -> Vec<Ipv4Addr> {
-    let mut list = vec![];
+#[cfg(windows)]
+fn preferred_index() -> Option<u32> {
     let mut index = 0;
     // Query Windows' routing table for the default interface without opening a socket.
     // SAFETY: index is a writable u32 that remains valid for this synchronous call.
-    unsafe {
+    let status = unsafe {
         windows_sys::Win32::NetworkManagement::IpHelper::GetBestInterface(
             u32::from_ne_bytes([192, 0, 2, 1]),
             &mut index,
-        );
-    }
+        )
+    };
+    (status == 0).then_some(index)
+}
+
+pub fn addresses() -> Vec<Ipv4Addr> {
+    let mut list = vec![];
+    #[cfg(windows)]
+    let index = preferred_index();
+    #[cfg(not(windows))]
+    let index = None;
     let mut preferred = None;
     for nic in NetworkInterface::show().unwrap_or_default() {
         for a in nic.addr {
             if let IpAddr::V4(ip) = a.ip()
                 && ip.is_private()
             {
-                if nic.index == index {
+                if Some(nic.index) == index {
                     preferred = Some(ip);
                 }
                 list.push(ip);
@@ -82,6 +91,7 @@ impl Password {
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
 #[serde(rename_all = "lowercase")]
+#[cfg_attr(target_os = "linux", derive(clap::ValueEnum))]
 pub enum Mode {
     Read,
     Exchange,
@@ -163,6 +173,7 @@ impl Share {
             None => self.password.as_ref(),
         }
     }
+    #[cfg(not(target_os = "linux"))]
     pub fn guest_label(&self) -> &'static str {
         if self.folder {
             match self.mode {
@@ -194,9 +205,14 @@ impl Share {
 }
 
 pub fn overlaps(a: &Path, b: &Path) -> bool {
-    let a = a.to_string_lossy().to_lowercase();
-    let b = b.to_string_lossy().to_lowercase();
-    Path::new(&a).starts_with(&b) || Path::new(&b).starts_with(&a)
+    #[cfg(target_os = "linux")]
+    return a.starts_with(b) || b.starts_with(a);
+    #[cfg(not(target_os = "linux"))]
+    {
+        let a = a.to_string_lossy().to_lowercase();
+        let b = b.to_string_lossy().to_lowercase();
+        Path::new(&a).starts_with(&b) || Path::new(&b).starts_with(&a)
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -207,6 +223,7 @@ pub enum CloseAction {
     Tray,
     Exit,
 }
+#[cfg(not(target_os = "linux"))]
 impl CloseAction {
     pub fn label(self) -> &'static str {
         match self {
@@ -371,7 +388,7 @@ impl Store {
             .open(dir.join("rustshare.lock"))
             .map_err(|e| e.to_string())?;
         lock.try_lock()
-            .map_err(|_| "RustShare 已在运行，请查看任务栏或系统托盘。")?;
+            .map_err(|_| "RustShare 已在运行，或无法锁定配置目录。")?;
         let file = dir.join("shares.json");
         let cfg: Config = if file.exists() {
             serde_json::from_slice(&fs::read(&file).map_err(|e| e.to_string())?)

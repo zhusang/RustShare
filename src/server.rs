@@ -159,30 +159,57 @@ impl Site {
 }
 
 pub struct Server {
+    #[cfg(any(not(target_os = "linux"), test))]
     pub addr: SocketAddr,
     online: Arc<AtomicBool>,
     task: tokio::task::JoinHandle<()>,
 }
+pub(crate) fn bind_error(
+    lang: crate::language::Language,
+    addr: SocketAddr,
+    e: &std::io::Error,
+) -> String {
+    match e.kind() {
+        std::io::ErrorKind::AddrInUse => lang.with(
+            "端口 {} 已被占用，请在网络设置中更换端口，或先关闭占用它的程序。",
+            addr.port(),
+        ),
+        std::io::ErrorKind::PermissionDenied => lang.with(
+            "无权限监听端口 {}，请改用 1024 到 65535 之间的端口（如 8787）。",
+            addr.port(),
+        ),
+        _ => format!(
+            "{} {e}",
+            lang.with("无法监听 {}，请检查网卡或更换端口。", addr)
+        ),
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn check_privileged_port(
+    lang: crate::language::Language,
+    addr: SocketAddr,
+) -> Result<(), String> {
+    if addr.port() >= 1024 {
+        return Ok(());
+    }
+    match TcpListener::bind(addr) {
+        Ok(_) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+            Err(bind_error(lang, addr, &e))
+        }
+        Err(_) => Ok(()),
+    }
+}
+
 impl Server {
     pub fn start(
         rt: &tokio::runtime::Runtime,
         store: Shared,
         addr: SocketAddr,
     ) -> Result<Self, String> {
-        let listener = TcpListener::bind(addr).map_err(|e| {
-            let lang = store.config.read().unwrap().language;
-            if e.kind() == std::io::ErrorKind::AddrInUse {
-                lang.with(
-                    "端口 {} 已被占用，请在网络设置中更换端口，或先关闭占用它的程序。",
-                    addr.port(),
-                )
-            } else {
-                format!(
-                    "{} {e}",
-                    lang.with("无法监听 {}，请检查网卡或更换端口。", addr)
-                )
-            }
-        })?;
+        let listener = TcpListener::bind(addr)
+            .map_err(|e| bind_error(store.config.read().unwrap().language, addr, &e))?;
         listener.set_nonblocking(true).map_err(|e| e.to_string())?;
         let addr = listener.local_addr().map_err(|e| e.to_string())?;
         let _guard = rt.enter();
@@ -219,10 +246,7 @@ impl Server {
             .route("/{alias}", get(page))
             .route("/{alias}/", get(page))
             .nest("/{alias}", api)
-            .layer(middleware::from_fn_with_state(
-                (addr, online.clone()),
-                guard,
-            ))
+            .layer(middleware::from_fn_with_state((addr, site.clone()), guard))
             .with_state(site);
         let task = rt.spawn(async move {
             let _ = axum::serve(
@@ -231,21 +255,38 @@ impl Server {
             )
             .await;
         });
-        Ok(Self { addr, online, task })
+        Ok(Self {
+            #[cfg(any(not(target_os = "linux"), test))]
+            addr,
+            online,
+            task,
+        })
     }
     pub fn alive(&self) -> bool {
         !self.task.is_finished()
     }
+    fn cancel(&self) {
+        self.online.store(false, Ordering::Relaxed);
+        self.task.abort();
+    }
+    #[cfg(not(target_os = "linux"))]
+    pub async fn stop(mut self) {
+        self.cancel();
+        // abort() only schedules cancellation. Join the listener task before
+        // the desktop can bind this port again, without waiting for transfers.
+        let _ = (&mut self.task).await;
+    }
 }
 impl Drop for Server {
     fn drop(&mut self) {
-        self.online.store(false, Ordering::Relaxed);
-        self.task.abort();
+        self.cancel();
     }
 }
 
 fn allowed_host(host: &str, addr: SocketAddr) -> bool {
-    if host == addr.to_string() || (addr.port() == 80 && host == addr.ip().to_string()) {
+    if !addr.ip().is_unspecified()
+        && (host == addr.to_string() || (addr.port() == 80 && host == addr.ip().to_string()))
+    {
         return true;
     }
     let ip = match host.rsplit_once(':') {
@@ -262,12 +303,13 @@ fn allowed_host(host: &str, addr: SocketAddr) -> bool {
 }
 
 async fn guard(
-    State((addr, on)): State<(SocketAddr, Arc<AtomicBool>)>,
+    State((addr, site)): State<(SocketAddr, Site)>,
     ConnectInfo(remote): ConnectInfo<SocketAddr>,
     request: Request<Body>,
     next: Next,
 ) -> Api<Response> {
-    if !on.load(Ordering::Relaxed) {
+    // A newly bound socket may exist briefly before the configuration is saved.
+    if !site.online.load(Ordering::Relaxed) || !site.store.config.read().unwrap().running {
         return Err(GONE);
     }
     if !matches!(remote.ip(),IpAddr::V4(ip) if ip.is_private() || ip.is_loopback()) {

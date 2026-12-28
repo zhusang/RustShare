@@ -4,6 +4,39 @@ use super::*;
 use crate::state::{Config, Password, Store};
 use std::{fs, net::Ipv4Addr};
 
+#[test]
+fn container_hosts_must_be_private_even_on_a_wildcard_listener() {
+    let bind = ([0, 0, 0, 0], 8787).into();
+    for host in ["127.0.0.1:8080", "192.168.0.2", "10.0.0.4:8787"] {
+        assert!(allowed_host(host, bind));
+    }
+    for host in ["0.0.0.0:8787", "example.org", "203.0.113.1:8787"] {
+        assert!(!allowed_host(host, bind));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinks_and_hidden_files_are_never_served() {
+    use std::os::unix::fs::symlink;
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("public");
+    let other = temp.path().join("private");
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(&other).unwrap();
+    fs::write(other.join("file"), b"secret").unwrap();
+    fs::write(root.join(".hidden"), b"secret").unwrap();
+    symlink(&other, root.join("outside")).unwrap();
+    symlink(other.join("file"), root.join("link")).unwrap();
+    let s = share(&root, Mode::Exchange);
+    assert!(files::list(&s, "").unwrap().is_empty());
+    for path in [".hidden", "outside/file", "link"] {
+        assert!(files::resolve(&s, path).is_none());
+    }
+    assert!(files::upload_dir(&s, "", "outside/subfolder").is_none());
+    assert!(!other.join("subfolder").exists());
+}
+
 fn share(dir: &std::path::Path, mode: Mode) -> Share {
     Share {
         id: state::token(),
@@ -617,4 +650,24 @@ fn per_directory_roles_and_revocation() {
     let persisted = loaded.config.read().unwrap();
     assert_eq!(persisted.shares[0].mode, Mode::Private);
     assert!(persisted.shares[0].account("成员").unwrap().writable);
+}
+
+#[test]
+fn bind_error_reports_privileged_and_busy_ports() {
+    use crate::language::Language;
+    use std::io::{Error, ErrorKind};
+
+    let addr = SocketAddr::from(([192, 168, 100, 101], 80));
+    let denied = Error::new(
+        ErrorKind::PermissionDenied,
+        "Permission denied (os error 13)",
+    );
+    for lang in [Language::Zh, Language::En, Language::Ja, Language::Ko] {
+        let msg = super::bind_error(lang, addr, &denied);
+        assert!(msg.contains("80") && msg.contains("1024"), "{msg}");
+        assert!(!msg.contains("os error 13"), "{msg}");
+    }
+    let busy = Error::new(ErrorKind::AddrInUse, "Address in use");
+    let busy_msg = super::bind_error(Language::Zh, addr, &busy);
+    assert!(busy_msg.contains("已被占用"), "{busy_msg}");
 }

@@ -1,0 +1,9 @@
+*
+!Cargo.toml
+!Cargo.lock
+!build.rs
+!src/
+!src/**
+!web/
+!web/**
+!THIRD-PARTY-NOTICES.txt

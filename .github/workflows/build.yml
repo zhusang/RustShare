@@ -1,0 +1,130 @@
+name: RustShare test builds
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  RUST_VERSION: "1.91.0"
+  CARGO_TERM_COLOR: always
+  PYTHONUTF8: "1"
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Test and build Windows x64
+        shell: pwsh
+        run: |
+          $toolchain = "$env:RUST_VERSION-x86_64-pc-windows-msvc"
+          rustup toolchain install $toolchain --profile minimal --no-self-update
+          if ($LASTEXITCODE) { throw "Rust installation failed" }
+          ./build.ps1 -Toolchain $toolchain
+          python deploy/package.py --windows dist/RustShare.exe
+      - uses: actions/upload-artifact@v7
+        with:
+          name: RustShare-Windows-x64
+          path: dist/packages/Windows-x64/
+          if-no-files-found: error
+          retention-days: 14
+
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "13.0"
+    steps:
+      - uses: actions/checkout@v6
+      - name: Test and build native slice
+        shell: bash
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --no-self-update
+          cargo +"$RUST_VERSION" test --release --locked
+          cargo +"$RUST_VERSION" build --release --locked
+          mkdir slice
+          cp target/release/RustShare slice/
+          lipo slice/RustShare -verify_arch "${{ matrix.arch }}"
+          python3 qa/macos_smoke.py slice/RustShare
+          if [[ "${{ matrix.arch }}" == arm64 ]]; then
+            cp target/release/build/rustshare-*/out/mac-icon.rgba slice/
+          fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: slice-${{ matrix.arch }}
+          path: slice/
+          if-no-files-found: error
+          retention-days: 1
+
+  universal:
+    needs: mac
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - uses: actions/download-artifact@v8
+        with:
+          name: slice-arm64
+          path: slices/arm64
+      - uses: actions/download-artifact@v8
+        with:
+          name: slice-x86_64
+          path: slices/x86_64
+      - name: Create, ad-hoc sign and verify Universal app
+        run: python deploy/package.py --macos slices
+      - name: Start the archived Universal app and download a test file
+        run: |
+          ditto -x -k dist/packages/macOS-Universal/*.zip unpacked
+          python qa/macos_smoke.py unpacked/RustShare.app/Contents/MacOS/RustShare
+      - uses: actions/upload-artifact@v7
+        with:
+          name: RustShare-macOS-Universal
+          path: dist/packages/macOS-Universal/
+          if-no-files-found: error
+          retention-days: 14
+
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Build and test the Linux image
+        run: |
+          version=$(python -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
+          docker build -t "rustshare:$version" .
+          RUSTSHARE_VERSION="$version" python qa/docker_smoke.py
+          python deploy/package.py --linux
+      - name: Check the guest web UI on desktop and mobile
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --no-self-update
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
+          RUSTUP_TOOLCHAIN="$RUST_VERSION" python qa/browser.py
+      - uses: actions/upload-artifact@v7
+        with:
+          name: RustShare-Linux-amd64
+          path: dist/packages/Linux-amd64/
+          if-no-files-found: error
+          retention-days: 14

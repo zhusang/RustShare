@@ -1,0 +1,33 @@
+services:
+  rustshare:
+    image: rustshare:${RUSTSHARE_VERSION:-0.4.0}
+    pull_policy: never
+    restart: unless-stopped
+    user: "${RUSTSHARE_UID:-1000}:${RUSTSHARE_GID:-1000}"
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777,size=8m
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      RUSTSHARE_HOST_IP: "${RUSTSHARE_HOST_IP:-127.0.0.1}"
+      RUSTSHARE_PORT: "${RUSTSHARE_PORT:-8787}"
+    ports:
+      - "${RUSTSHARE_HOST_IP:-127.0.0.1}:${RUSTSHARE_PORT:-8787}:8787"
+    volumes:
+      - type: bind
+        source: ${RUSTSHARE_DATA:-./data}
+        target: /data
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${RUSTSHARE_CONFIG:-./config}
+        target: /config
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD", "rustshare", "status"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
