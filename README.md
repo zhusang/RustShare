@@ -2,6 +2,8 @@
 
 一台 Windows 电脑提供文件，连接同一局域网的设备用浏览器扫码取件或交件。程序使用 Rust、eframe、Axum 和 Tokio，网页和 PDF 阅读器均打包在 EXE 内。无需安装 CHFS、Qt 或单独的 Web 服务。
 
+![RustShare 主窗口，展示分享文件、共享目录、收集文件三个入口和正在运行的共享](docs/desktop.png)
+
 ## 开始使用
 
 1. 双击 `dist\RustShare.exe`。如旧版正在运行，请等当前传输结束后从托盘退出旧版。新版沿用原共享配置。没有启用的有效分享时不会监听端口。
@@ -17,6 +19,14 @@
 
 所有时限都从点击确认时开始计算。可选 10 分钟、1 小时、24 小时、7 天、30 天或长期。编辑时也可保留原到期时间。
 
+### 手机端预览
+
+<p align="center">
+  <a href="docs/home-mobile.png"><img src="docs/home-mobile.png" width="240" alt="手机端共享首页，按目录查看访问权限"></a>
+  <a href="docs/mobile.png"><img src="docs/mobile.png" width="240" alt="手机端文件列表，复制链接或下载文件"></a>
+  <a href="docs/collection.png"><img src="docs/collection.png" width="240" alt="手机端收集页面，填写提交人并批量上传文件"></a>
+</p>
+
 ## 切换语言
 
 支持简体中文、English、日本語、한국어。初次打开默认使用简体中文。
@@ -25,7 +35,17 @@
 - 网页端点共享首页或文件页右上角的地球图标或语言名称。更改即时生效，当前目录、搜索、登录和上传队列都会保留。浏览器会为当前共享地址记住语言，其他浏览器和电脑端的选择互不影响。禁用网站存储时只能在当前页面保持选择。
 - 文件名、目录名、分享名称、用户名和链接按原样显示。Windows 原生文件选择窗口和系统授权提示使用系统语言。若电脑缺少日语或韩语字体，可在 Windows 语言设置中安装相应字体。
 
-[桌面语言菜单](docs/language-desktop.png) · [网页端](docs/language-web.png) · [手机端](docs/language-mobile.png)
+<details>
+<summary>查看英文桌面、日文网页和英文手机界面</summary>
+
+![英文桌面主窗口，顶部显示当前语言 English](docs/language-desktop.png)
+
+<p align="center">
+  <a href="docs/language-web.png"><img src="docs/language-web.png" width="580" alt="日文网页的文件列表和上传操作"></a>
+  <a href="docs/language-mobile.png"><img src="docs/language-mobile.png" width="207" alt="英文手机网页，右上角的地球图标可切换语言"></a>
+</p>
+
+</details>
 
 ## 升级和回退
 
@@ -41,7 +61,14 @@
 
 **复制链接不会缩小原分享的访问范围。** 如果只想让对方访问一个文件，请单独分享该文件。文件改名或移动后，请重新复制链接。
 
-[电脑端文件列表](docs/web-writer.png) · [手机端文件列表](docs/mobile.png) · [预览窗口](docs/pdf.png)
+![电脑端文件列表，每个文件右侧都有「复制下载链接」和下载按钮](docs/web-writer.png)
+
+<details>
+<summary>查看 PDF 预览窗口中的复制按钮</summary>
+
+![PDF 预览窗口，右上角可复制下载链接或下载原文件](docs/pdf.png)
+
+</details>
 
 ## 自定义文件分享链接
 
@@ -51,7 +78,12 @@
 - 后缀最多 128 个字符，支持中文，空格和 `#` 等会自动编码。不能使用多级路径、系统保留地址或其他分享占用的地址。查重不区分大小写，暂停和过期的分享仍占用地址。
 - 文件分享不会列在共享首页。自定义地址更容易被猜到，分享私密文件时建议设置访问密码。原来的随机链接仍然有效，两个入口共用密码和有效期。暂停或移除分享可同时停用两个入口。
 
-[查看自定义链接示例](docs/file-link.png)
+<details>
+<summary>查看自定义链接示例</summary>
+
+![创建文件分享时填写 weekly，窗口同步显示完整链接](docs/file-link.png)
+
+</details>
 
 ## 开机自启
 
@@ -67,7 +99,12 @@
 
 首次从带版本号的 EXE 切换到固定入口，或移动程序后，需要用新位置的程序保存一次启用的自启设置，检查防火墙状态，若未放行则点「申请放行」。今后在同一路径升级通常无需重复操作。要取消自启，选择「关闭」并保存。该设置使用当前用户的 Windows 登录启动项，登录前不会提供共享服务。系统可能推迟启动，完整启动命令最长为 260 个字符。[微软的 Windows 启动项说明](https://learn.microsoft.com/en-us/windows/win32/setupapi/run-and-runonce-registry-keys)
 
-[查看设置窗口](docs/settings.png)
+<details>
+<summary>查看开机自启和防火墙设置</summary>
+
+![设置窗口，开机自启已选「登录后缩小到托盘」](docs/settings.png)
+
+</details>
 
 ## 用文件夹名访问，或分享一个总入口
 
@@ -87,7 +124,14 @@
 - 旧版的随机链接目录默认不在首页展示。点该目录的「权限」，勾选所需选项后保存。开启名称链接后，原有随机链接仍遵守同一套权限。收集任务继续使用随机链接。
 - 若希望只输入 IP 就能打开首页，在右上角「设置」中选择空闲的端口 `80`。此时首页为 `http://192.168.1.20/`。若 CHFS 等服务已经占用该端口，可以继续使用其他端口，或在原服务释放端口后再切换。
 
-[电脑端共享首页](docs/home.png) · [手机端共享首页](docs/home-mobile.png) · [桌面入口](docs/desktop.png) · [目录链接示例](docs/directory-link.png)
+<details>
+<summary>查看共享首页和单个目录的二维码</summary>
+
+![电脑端共享首页，列出目录名称、访问权限和有效期](docs/home.png)
+
+![单个目录的扫码访问窗口，可打开网页或复制链接](docs/directory-link.png)
+
+</details>
 
 ## 为共享目录设置权限
 
@@ -106,7 +150,16 @@
 
 建议继续使用新版。早于 0.3 的版本保存配置时可能丢失名称链接和首页选项，早于 0.2 的版本也无法识别用户权限。共享密码和登录密码通过 HTTP 传输，只应使用独立的临时密码。
 
-[桌面权限设置](docs/permissions.png) · [读写用户网页](docs/web-writer.png) · [手机端](docs/mobile-writer.png)
+<details>
+<summary>查看桌面权限设置和手机端读写功能</summary>
+
+![目录权限设置，访客只读，小林可读写，Ming 只读](docs/permissions.png)
+
+<p align="center">
+  <a href="docs/mobile-writer.png"><img src="docs/mobile-writer.png" width="300" alt="手机端以读写账号登录后可上传文件、上传目录、新建文本和目录"></a>
+</p>
+
+</details>
 
 ### 日常管理
 
