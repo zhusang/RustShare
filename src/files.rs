@@ -61,7 +61,11 @@ fn allowed(meta: &Metadata) -> bool {
     }
     !meta.is_symlink()
 }
-pub fn prepare(paths: &[PathBuf], private: &Path) -> Result<Vec<PathBuf>, String> {
+pub fn prepare(
+    paths: &[PathBuf],
+    private: &Path,
+    lang: crate::language::Language,
+) -> Result<Vec<PathBuf>, String> {
     if paths.is_empty() {
         return Err("请选择要共享的文件或目录".into());
     }
@@ -70,8 +74,9 @@ pub fn prepare(paths: &[PathBuf], private: &Path) -> Result<Vec<PathBuf>, String
     for p in paths {
         let name = label(p);
         if !valid_name(&name) || !fs::symlink_metadata(p).is_ok_and(|m| allowed(&m)) {
-            return Err(format!(
-                "无法共享「{name}」，请选普通文件或文件夹，避开隐藏项和链接。"
+            return Err(lang.with(
+                "无法共享「{}」，请选普通文件或文件夹，避开隐藏项和链接。",
+                name,
             ));
         }
         if !names.insert(name.to_lowercase()) {

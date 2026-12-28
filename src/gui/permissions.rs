@@ -2,6 +2,7 @@ use super::*;
 
 impl Desktop {
     pub(super) fn permissions(ui: &mut Ui, cfg: &Config, r: Rect, f: &mut Form) {
+        let lang = cfg.language;
         let x = r.left();
         let y = r.top();
         let w = r.width();
@@ -16,12 +17,12 @@ impl Desktop {
         )
         .on_hover_text(path);
         let ttl = [
-            (600, "10 分钟"),
-            (3600, "1 小时"),
-            (86400, "24 小时"),
-            (604800, "7 天"),
-            (2592000, "30 天"),
-            (0, "长期有效"),
+            (600, lang.tr("10 分钟")),
+            (3600, lang.tr("1 小时")),
+            (86400, lang.tr("24 小时")),
+            (604800, lang.tr("7 天")),
+            (2592000, lang.tr("30 天")),
+            (0, lang.tr("长期有效")),
         ];
         let expiry = ttl
             .iter()
@@ -30,26 +31,26 @@ impl Desktop {
             .unwrap_or_else(|| {
                 old.map(|s| {
                     if s.expired() {
-                        "已过期，请修改".into()
+                        lang.tr("已过期，请修改").into()
                     } else {
-                        lifetime(s.expires)
+                        lifetime(s.expires, lang)
                     }
                 })
                 .unwrap_or_default()
             });
-        text(ui, x, y + 51., "分享名称", 13.5, INK);
+        text(ui, x, y + 51., lang.tr("分享名称"), 13.5, INK);
         let path_hint = if f.named && !f.name.trim().is_empty() {
             format!(
                 "/{}",
                 cfg.alias_for(f.id.as_deref().unwrap_or(""), f.name.trim())
             )
         } else {
-            "随机链接".to_owned()
+            lang.tr("随机链接").to_owned()
         };
         fit(
             ui,
-            pos2(x + 74., y + 51.),
-            231.,
+            pos2(x + 96., y + 51.),
+            208.,
             &path_hint,
             12.,
             TEAL,
@@ -60,10 +61,10 @@ impl Desktop {
             "dir_title",
             area(x, y + 67., 307., 36.),
             &mut f.name,
-            "输入名称",
+            lang.tr("输入名称"),
             false,
         );
-        text(ui, x + 325., y + 51., "有效期", 13.5, INK);
+        text(ui, x + 325., y + 51., lang.tr("有效期"), 13.5, INK);
         pick(
             ui,
             area(x + 325., y + 67., 189., 36.),
@@ -75,7 +76,14 @@ impl Desktop {
                 }
             },
         );
-        text(ui, x + 532., y + 51., "单文件上限（MB）", 13.5, INK);
+        text(
+            ui,
+            x + 532.,
+            y + 51.,
+            lang.tr("单文件上限（MB）"),
+            13.5,
+            INK,
+        );
         input(
             ui,
             "dir_size",
@@ -85,11 +93,11 @@ impl Desktop {
             false,
         );
         line(ui, x, y + 118., w);
-        heading(ui, x, y + 146., "访客权限", 15., INK);
+        heading(ui, x, y + 146., lang.tr("访客权限"), 15., INK);
         for (i, (mode, label)) in [
-            (Mode::Private, "禁止访问"),
-            (Mode::Read, "只读"),
-            (Mode::Exchange, "读写"),
+            (Mode::Private, lang.tr("禁止访问")),
+            (Mode::Read, lang.tr("只读")),
+            (Mode::Exchange, lang.tr("读写")),
         ]
         .into_iter()
         .enumerate()
@@ -111,7 +119,7 @@ impl Desktop {
                 ui,
                 x + 357.,
                 y + 146.,
-                "仅下方用户可以登录，访客无法查看文件。",
+                lang.tr("仅下方用户可以登录，访客无法查看文件。"),
                 13.,
                 GRAY,
             )
@@ -120,12 +128,15 @@ impl Desktop {
             if has_pw {
                 let mut kid =
                     ui.new_child(UiBuilder::new().max_rect(area(x + w - 84., y + 128., 88., 36.)));
-                if kid.checkbox(&mut f.clear_password, "移除").changed() {
+                if kid
+                    .checkbox(&mut f.clear_password, lang.tr("移除"))
+                    .changed()
+                {
                     f.password.clear()
                 }
             }
             if f.clear_password {
-                text(ui, x + 356., y + 146., "将移除访客密码", 13., GOLD)
+                text(ui, x + 356., y + 146., lang.tr("将移除访客密码"), 13., GOLD)
             } else {
                 input(
                     ui,
@@ -138,21 +149,21 @@ impl Desktop {
                     ),
                     &mut f.password,
                     if has_pw {
-                        "访客密码，留空保留原密码"
+                        lang.tr("访客密码，留空保留原密码")
                     } else {
-                        "访客密码（可选，至少 4 位）"
+                        lang.tr("访客密码（可选，至少 4 位）")
                     },
                     true,
                 );
             }
         }
         line(ui, x, y + 176., w);
-        heading(ui, x, y + 202., "用户权限", 15., INK);
+        heading(ui, x, y + 202., lang.tr("用户权限"), 15., INK);
         text(
             ui,
             x + 84.,
             y + 202.,
-            "账号仅适用于本条分享及其子目录",
+            lang.tr("账号仅适用于本条分享及其子目录"),
             12.5,
             GRAY,
         );
@@ -160,7 +171,7 @@ impl Desktop {
             ui,
             area(x + w - 112., y + 185., 112., 33.),
             ic::PLUS,
-            "添加用户",
+            lang.tr("添加用户"),
             MINT,
             TEAL,
         );
@@ -170,10 +181,10 @@ impl Desktop {
         let header = area(x, y + 227., w, 31.);
         card(ui, header, 6, BG, BG);
         for (dx, label) in [
-            (10., "用户名"),
-            (206., "登录密码"),
-            (459., "目录权限"),
-            (645., "移除"),
+            (10., lang.tr("用户名")),
+            (206., lang.tr("登录密码")),
+            (459., lang.tr("目录权限")),
+            (645., lang.tr("移除")),
         ] {
             text(ui, x + dx, y + 242., label, 12.5, GRAY);
         }
@@ -183,9 +194,9 @@ impl Desktop {
                 ui,
                 list.center(),
                 if f.mode == Mode::Private {
-                    "请添加至少一个可登录的用户"
+                    lang.tr("请添加至少一个可登录的用户")
                 } else {
-                    "还没有指定用户，当前仅使用访客权限"
+                    lang.tr("还没有指定用户，当前仅使用访客权限")
                 },
                 14.,
                 GRAY,
@@ -211,7 +222,7 @@ impl Desktop {
                             "username",
                             area(x, top, 184., 36.),
                             &mut row.name,
-                            "输入用户名",
+                            lang.tr("输入用户名"),
                             false,
                         );
                         if i == 0 && add {
@@ -223,13 +234,14 @@ impl Desktop {
                             area(x + 196., top, 239., 36.),
                             &mut row.password,
                             if row.saved.is_some() {
-                                "留空保留原密码"
+                                lang.tr("留空保留原密码")
                             } else {
-                                "至少 6 位"
+                                lang.tr("至少 6 位")
                             },
                             true,
                         );
-                        for (j, label) in ["只读", "读写"].into_iter().enumerate() {
+                        for (j, label) in [lang.tr("只读"), lang.tr("读写")].into_iter().enumerate()
+                        {
                             let on = row.writable == (j == 1);
                             if btn(
                                 ui,
@@ -246,7 +258,7 @@ impl Desktop {
                             ui,
                             area(x + 641., top, 34., 36.),
                             ic::TRASH,
-                            "移除此用户",
+                            lang.tr("移除此用户"),
                             RED,
                         ) {
                             remove = Some(i)
@@ -263,26 +275,28 @@ impl Desktop {
             && (f.clear_password || old.is_none_or(|s| s.password.is_none()))
         {
             (
-                "访客可直接写入。若只允许指定用户上传，请将访客设为只读或禁止访问。",
+                lang.tr("访客可直接写入。若只允许指定用户上传，请将访客设为只读或禁止访问。"),
                 GOLD,
             )
         } else {
             (
-                "只读可浏览、预览和下载。读写还可上传、新建文本和目录，不能覆盖或删除。",
+                lang.tr("只读可浏览、预览和下载。读写还可上传、新建文本和目录，不能覆盖或删除。"),
                 GRAY,
             )
         };
         icon(ui, pos2(x + 10., y + 372.), ic::SHIELD_CHECK, 17., TEAL);
-        text(ui, x + 26., y + 372., note, 13., tone);
+        fit(ui, pos2(x + 26., y + 372.), w - 26., note, 13., tone, false);
         let mut options = ui.new_child(
             UiBuilder::new()
                 .max_rect(area(x, r.bottom(), w - 230., 40.))
                 .layout(Layout::left_to_right(Align::Center)),
         );
         if options
-            .checkbox(&mut f.named, "用名称生成链接")
+            .checkbox(&mut f.named, lang.tr("用名称生成链接"))
             .on_hover_text(
-                "默认用文件夹名。修改分享名称后，名称链接也会改变。取消勾选可使用随机链接。",
+                lang.tr(
+                    "默认用文件夹名。修改分享名称后，名称链接也会改变。取消勾选可使用随机链接。",
+                ),
             )
             .changed()
         {
@@ -290,8 +304,8 @@ impl Desktop {
         }
         options.add_space(10.);
         let mut listed = f.on_home(old);
-        if options.add_enabled(f.named, Checkbox::new(&mut listed, "在共享首页显示目录名"))
-            .on_hover_text("同一网络内的访客可在首页看到目录名。隐藏后仍可通过链接访问，限制访问请设置密码或账号。")
+        if options.add_enabled(f.named, Checkbox::new(&mut listed, lang.tr("在共享首页显示目录名")))
+            .on_hover_text(lang.tr("同一网络内的访客可在首页看到目录名。隐藏后仍可通过链接访问，限制访问请设置密码或账号。"))
             .changed() {
             f.listed = Some(listed);
         }

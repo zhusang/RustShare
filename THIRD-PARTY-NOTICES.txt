@@ -1,4 +1,4 @@
-RustShare 0.1.0 | Third-party software and fonts
+RustShare 0.4.0 | Third-party software and fonts
 Including development and test dependencies for Windows x64.
 PDF.js 6.5.438    Apache-2.0    https://github.com/mozilla/pdf.js
 Phosphor Icons    MIT    https://github.com/phosphor-icons/web
@@ -187,6 +187,9 @@ winapi 0.3.9    MIT/Apache-2.0    https://crates.io/crates/winapi/0.3.9
 winapi-x86_64-pc-windows-gnu 0.4.0    MIT/Apache-2.0    https://crates.io/crates/winapi-x86_64-pc-windows-gnu/0.4.0
 windows-link 0.2.1    MIT OR Apache-2.0    https://crates.io/crates/windows-link/0.2.1
 windows-link 0.101.0    MIT OR Apache-2.0    https://crates.io/crates/windows-link/0.101.0
+windows-registry 0.6.1    MIT OR Apache-2.0    https://crates.io/crates/windows-registry/0.6.1
+windows-result 0.4.1    MIT OR Apache-2.0    https://crates.io/crates/windows-result/0.4.1
+windows-strings 0.5.1    MIT OR Apache-2.0    https://crates.io/crates/windows-strings/0.5.1
 windows-sys 0.52.0    MIT OR Apache-2.0    https://crates.io/crates/windows-sys/0.52.0
 windows-sys 0.60.2    MIT OR Apache-2.0    https://crates.io/crates/windows-sys/0.60.2
 windows-sys 0.61.2    MIT OR Apache-2.0    https://crates.io/crates/windows-sys/0.61.2
@@ -9896,7 +9899,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ------------------------------------------------------------------------------
-windows-link 0.2.1, windows-link 0.101.0, windows-sys 0.52.0, windows-sys 0.60.2, windows-sys 0.61.2, windows-sys 0.101.0, windows-targets 0.52.6, windows-targets 0.53.5, windows_x86_64_gnu 0.52.6, windows_x86_64_gnu 0.53.1
+windows-link 0.2.1, windows-link 0.101.0, windows-registry 0.6.1, windows-result 0.4.1, windows-strings 0.5.1, windows-sys 0.52.0, windows-sys 0.60.2, windows-sys 0.61.2, windows-sys 0.101.0, windows-targets 0.52.6, windows-targets 0.53.5, windows_x86_64_gnu 0.52.6, windows_x86_64_gnu 0.53.1
 
 Apache License
                            Version 2.0, January 2004
@@ -10101,7 +10104,7 @@ Apache License
    limitations under the License.
 
 ------------------------------------------------------------------------------
-windows-link 0.2.1, windows-link 0.101.0, windows-sys 0.52.0, windows-sys 0.60.2, windows-sys 0.61.2, windows-sys 0.101.0, windows-targets 0.52.6, windows-targets 0.53.5, windows_x86_64_gnu 0.52.6, windows_x86_64_gnu 0.53.1
+windows-link 0.2.1, windows-link 0.101.0, windows-registry 0.6.1, windows-result 0.4.1, windows-strings 0.5.1, windows-sys 0.52.0, windows-sys 0.60.2, windows-sys 0.61.2, windows-sys 0.101.0, windows-targets 0.52.6, windows-targets 0.53.5, windows_x86_64_gnu 0.52.6, windows_x86_64_gnu 0.53.1
 
 MIT License
 

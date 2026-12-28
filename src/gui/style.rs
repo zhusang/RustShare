@@ -1,3 +1,4 @@
+use crate::language::Language;
 use eframe::egui::*;
 use std::path::PathBuf;
 pub const BG: Color32 = rgb(244, 247, 249);
@@ -31,18 +32,31 @@ pub fn init(ctx: &Context) {
     fonts.families.insert(icons, vec!["glyphs".into()]);
     let fallback = fonts.families[&FontFamily::Proportional].clone();
     fonts.families.insert(bold.clone(), fallback);
-    for (family, filename) in [(FontFamily::Proportional, "msyh.ttc"), (bold, "msyhbd.ttc")] {
-        if let Ok(data) =
-            std::fs::read(root.join(filename)).or_else(|_| std::fs::read(root.join("simsun.ttc")))
+    // Keep all four language names and mixed-script file names readable.
+    for (family, files) in [
+        (
+            FontFamily::Proportional,
+            ["msyh.ttc", "malgun.ttf", "YuGothM.ttc"],
+        ),
+        (bold, ["msyhbd.ttc", "malgunbd.ttf", "YuGothB.ttc"]),
+    ] {
+        for (filename, fallback) in files
+            .into_iter()
+            .zip(["simsun.ttc", "gulim.ttc", "msgothic.ttc"])
+            .rev()
         {
-            fonts
-                .font_data
-                .insert(filename.into(), FontData::from_owned(data).into());
-            fonts
-                .families
-                .get_mut(&family)
-                .unwrap()
-                .insert(0, filename.into());
+            if let Ok(data) =
+                std::fs::read(root.join(filename)).or_else(|_| std::fs::read(root.join(fallback)))
+            {
+                fonts
+                    .font_data
+                    .insert(filename.into(), FontData::from_owned(data).into());
+                fonts
+                    .families
+                    .get_mut(&family)
+                    .unwrap()
+                    .insert(0, filename.into());
+            }
         }
     }
     ctx.set_fonts(fonts);
@@ -93,9 +107,9 @@ pub fn text(ui: &Ui, x: f32, y: f32, s: &str, size: f32, c: Color32) {
     ui.painter()
         .text(pos2(x, y), Align2::LEFT_CENTER, s, font(size, false), c);
 }
-pub fn heading(ui: &Ui, x: f32, y: f32, s: &str, size: f32, c: Color32) {
+pub fn heading(ui: &Ui, x: f32, y: f32, s: &str, size: f32, c: Color32) -> Rect {
     ui.painter()
-        .text(pos2(x, y), Align2::LEFT_CENTER, s, font(size, true), c);
+        .text(pos2(x, y), Align2::LEFT_CENTER, s, font(size, true), c)
 }
 pub fn center(ui: &Ui, p: Pos2, s: &str, size: f32, c: Color32, strong: bool) {
     ui.painter()
@@ -165,18 +179,21 @@ pub fn btn(ui: &mut Ui, r: Rect, glyph: &str, title: &str, fill: Color32, fg: Co
         },
     );
     let p = r.center();
+    let natural = ui
+        .painter()
+        .layout_no_wrap(title.to_owned(), font(14., true), fg)
+        .size()
+        .x;
+    let room = r.width() - if glyph.is_empty() { 10. } else { 34. };
+    let size = (14. * room / natural.max(1.)).clamp(11., 14.);
     let mid = if glyph.is_empty() {
         p
     } else {
-        let w = ui
-            .painter()
-            .layout_no_wrap(title.to_owned(), font(14., true), fg)
-            .size()
-            .x;
+        let w = natural * size / 14.;
         icon(ui, p - vec2(w / 2. + 4., 0.), glyph, 18., fg);
         p + vec2(12., 0.)
     };
-    center(ui, mid, title, 14., fg, true);
+    center(ui, mid, title, size, fg, true);
     resp.clicked()
 }
 pub fn input(
@@ -187,17 +204,18 @@ pub fn input(
     placeholder: &str,
     password: bool,
 ) -> Response {
-    ui.place(
-        r,
-        TextEdit::singleline(val)
-            .password(password)
-            .id_salt(id)
-            .margin(Margin::symmetric(10, 7))
-            .desired_width(r.width() - 20.)
-            .font(FontId::proportional(14.))
-            .hint_text(placeholder)
-            .char_limit(128),
-    )
+    let field = text_field(id, r, val, placeholder)
+        .password(password)
+        .char_limit(128);
+    ui.place(r, field)
+}
+pub fn text_field<'a>(id: &str, r: Rect, val: &'a mut String, placeholder: &str) -> TextEdit<'a> {
+    TextEdit::singleline(val)
+        .id_salt(id)
+        .margin(Margin::symmetric(10, 7))
+        .desired_width(r.width() - 20.)
+        .font(FontId::proportional(14.))
+        .hint_text(placeholder)
 }
 pub fn pick(ui: &mut Ui, r: Rect, id: &str, label: &str, inner: impl FnOnce(&mut Ui)) {
     let mut child = ui.new_child(UiBuilder::new().max_rect(r));
@@ -211,10 +229,10 @@ pub fn clock(t: u64, fmt: &str) -> String {
         .map(|d| d.with_timezone(&chrono::Local).format(fmt).to_string())
         .unwrap_or_default()
 }
-pub fn lifetime(t: u64) -> String {
+pub fn lifetime(t: u64, lang: Language) -> String {
     if t == 0 {
-        "长期有效".into()
+        lang.tr("长期有效").into()
     } else {
-        format!("{} 到期", clock(t, "%m-%d %H:%M"))
+        lang.with("{} 到期", clock(t, "%m-%d %H:%M"))
     }
 }

@@ -2,35 +2,40 @@ use super::*;
 
 impl Desktop {
     pub(super) fn dialogs(&mut self, ctx: &Context, cfg: &Config, mut dialog: Dialog) {
+        let lang = cfg.language;
         let (key, title, w, h) = match &dialog {
             Dialog::Edit(f) if f.directory => (
                 "directory",
                 if f.id.is_some() {
-                    "编辑目录权限"
+                    lang.tr("编辑目录权限")
                 } else {
-                    "共享目录与权限"
+                    lang.tr("共享目录与权限")
                 },
                 756.,
                 548.,
             ),
             Dialog::Edit(f) => (
-                "edit",
-                if f.id.is_some() {
-                    "编辑分享"
-                } else if f.mode == Mode::Inbox {
-                    "创建收集任务"
+                if f.mode == Mode::Inbox {
+                    "inbox"
                 } else {
-                    "创建分享"
+                    "edit"
+                },
+                if f.id.is_some() {
+                    lang.tr("编辑分享")
+                } else if f.mode == Mode::Inbox {
+                    lang.tr("创建收集任务")
+                } else {
+                    lang.tr("创建分享")
                 },
                 500.,
-                514.,
+                if f.mode == Mode::Inbox { 514. } else { 554. },
             ),
-            Dialog::Remove(_) => ("remove", "移除分享", 440., 218.),
-            Dialog::Close(_) => ("close", "关闭 RustShare", 440., 240.),
-            Dialog::Firewall => ("firewall", "允许通过防火墙", 450., 234.),
-            Dialog::Link(None, _) => ("qr", "共享首页", 460., 510.),
-            Dialog::Link(..) => ("qr", "扫码访问", 460., 510.),
-            Dialog::Network(..) => ("net", "设置", 470., 502.),
+            Dialog::Remove(_) => ("remove", lang.tr("移除分享"), 440., 218.),
+            Dialog::Close(_) => ("close", lang.tr("关闭 RustShare"), 440., 240.),
+            Dialog::Firewall => ("firewall", lang.tr("允许通过防火墙"), 450., 234.),
+            Dialog::Link(None, _) => ("qr", lang.tr("共享首页"), 460., 510.),
+            Dialog::Link(..) => ("qr", lang.tr("扫码访问"), 460., 510.),
+            Dialog::Network { .. } => ("net", lang.tr("设置"), 470., 548.),
         };
         let mut close = false;
         let modal = Modal::new(Id::new(key))
@@ -50,7 +55,7 @@ impl Desktop {
                     ui,
                     area(p.x + w - 57., p.y + 16., 34., 34.),
                     ic::X,
-                    "关闭",
+                    lang.tr("关闭窗口"),
                     GRAY,
                 ) {
                     close = true;
@@ -66,7 +71,7 @@ impl Desktop {
                         ui,
                         area(x + width - 217., bottom, 87., 40.),
                         "",
-                        "取消",
+                        lang.tr("取消"),
                         W,
                         GRAY,
                     ) {
@@ -91,9 +96,9 @@ impl Desktop {
                         if accept(
                             ui,
                             if f.id.is_some() {
-                                "保存并启用"
+                                lang.tr("保存并启用")
                             } else {
-                                "开始分享"
+                                lang.tr("开始分享")
                             },
                             TEAL,
                         ) {
@@ -117,34 +122,34 @@ impl Desktop {
                             };
                             let mut info = format!(
                                 "{}   /   {}",
-                                share.guest_label(),
-                                lifetime(share.expires)
+                                lang.tr(share.guest_label()),
+                                lifetime(share.expires, lang)
                             );
                             if share.password.is_some() {
-                                info.push_str("   /   有密码")
+                                info.push_str(lang.tr("   /   有密码"))
                             }
                             if share.on_home() {
-                                info.push_str("   /   首页可见")
+                                info.push_str(lang.tr("   /   首页可见"))
                             }
                             (share.display_name(), info)
                         } else {
                             let count = cfg.shares.iter().filter(|s| s.on_home()).count();
                             let info = if count == 0 {
-                                "在目录权限设置中勾选「在共享首页显示目录名」".into()
+                                lang.tr("在目录权限设置中勾选「在共享首页显示目录名」").into()
                             } else {
-                                "分享这个地址，访客可自行选择目录，按各目录权限访问。".into()
+                                lang.tr("分享这个地址，访客可自行选择目录，按各目录权限访问。").into()
                             };
                             (
                                 if count == 0 {
-                                    "首页暂时没有目录"
+                                    lang.tr("首页暂时没有目录")
                                 } else {
-                                    "浏览共享目录"
+                                    lang.tr("浏览共享目录")
                                 },
                                 info,
                             )
                         };
                         fit(ui, pos2(x, y + 28.), width, name, 17., INK, true);
-                        text(ui, x, y + 53., &info, 13., GRAY);
+                        fit(ui, pos2(x, y + 53.), width, &info, 13., GRAY, false);
                         let side = code.size();
                         let scale = ui.ctx().pixels_per_point();
                         let pitch = (212. * scale / (side + 8) as f32).floor() / scale;
@@ -170,9 +175,9 @@ impl Desktop {
                             ui,
                             pos2(mid, y + 303.),
                             if local {
-                                "当前仅本机可访问，请在设置中切换网卡"
+                                lang.tr("当前仅本机可访问，请在设置中切换网卡")
                             } else {
-                                "使用同一局域网内的手机扫码打开"
+                                lang.tr("使用同一局域网内的手机扫码打开")
                             },
                             13.,
                             if local { GOLD } else { GRAY },
@@ -203,7 +208,7 @@ impl Desktop {
                             ui,
                             area(x, bottom, 183., 41.),
                             ic::ARROW_SQUARE_OUT,
-                            "打开网页",
+                            lang.tr("打开网页"),
                             W,
                             INK,
                         ) && open::that_detached(
@@ -212,30 +217,30 @@ impl Desktop {
                         )
                         .is_err()
                         {
-                            self.notify("请复制链接，在浏览器打开")
+                            self.notify(lang.tr("请复制链接，在浏览器打开"))
                         }
                         if btn(
                             ui,
                             area(x + 194., bottom, width - 194., 41.),
                             ic::COPY_SIMPLE,
-                            "复制链接",
+                            lang.tr("复制链接"),
                             TEAL,
                             W,
                         ) {
                             self.copy(ctx, id.as_deref())
                         }
                     }
-                    Dialog::Network(ip, port, options, close_action) => {
-                        text(ui, x, y + 26., "监听地址", 14., INK);
-                        text(ui, x + width - 107., y + 26., "端口", 14., INK);
+                    Dialog::Network { ip, port, options, close_action, startup } => {
+                        text(ui, x, y + 26., lang.tr("监听地址"), 14., INK);
+                        text(ui, x + width - 107., y + 26., lang.tr("端口"), 14., INK);
                         let label = |addr: Ipv4Addr| {
                             format!(
                                 "{}    {}",
                                 addr,
                                 if addr.is_loopback() {
-                                    "仅本机"
+                                    lang.tr("仅本机")
                                 } else {
-                                    "局域网"
+                                    lang.tr("局域网")
                                 }
                             )
                         };
@@ -258,32 +263,58 @@ impl Desktop {
                             "8787",
                             false,
                         );
-                        text(ui, x, y + 104., "关闭窗口时", 14., INK);
+                        let half = (width - 16.) / 2.;
+                        let right = x + half + 16.;
+                        text(ui, x, y + 104., lang.tr("关闭窗口时"), 14., INK);
                         pick(
                             ui,
-                            area(x, y + 124., width, 36.),
+                            area(x, y + 124., half, 36.),
                             "close_action",
-                            close_action.label(),
+                            lang.tr(close_action.label()),
                             |ui| {
                                 for action in
                                     [CloseAction::Ask, CloseAction::Tray, CloseAction::Exit]
                                 {
-                                    ui.selectable_value(close_action, action, action.label());
+                                    ui.selectable_value(close_action, action, lang.tr(action.label()));
                                 }
                             },
                         );
-                        text(ui, x, y + 178., "Windows 防火墙", 14., INK);
+                        text(ui, right, y + 104., lang.tr("开机自启"), 14., INK);
+                        let launch_box = area(right, y + 124., half, 36.);
+                        let (tip, tone) = match startup {
+                            Ok(setting) => {
+                                use startup::Mode::{Off, Tray, Window};
+                                pick(ui, launch_box, "startup", lang.tr(setting.mode.label()), |ui| {
+                                    for mode in [Off, Window, Tray] {
+                                        ui.selectable_value(&mut setting.mode, mode, lang.tr(mode.label()));
+                                    }
+                                });
+                                if setting.moved && setting.mode != Off {
+                                    (lang.tr("启动项指向旧位置，保存后将改用当前程序。"), GOLD)
+                                } else {
+                                    (lang.tr("开机自启仅对当前用户生效，登录 Windows 后恢复已启用的共享。"), GRAY)
+                                }
+                            }
+                            Err(e) => {
+                                card(ui, launch_box, 8, BG, LINE);
+                                text(ui, right + 10., y + 142., lang.tr("暂不可用"), 14., GRAY);
+                                (lang.tr(e), RED)
+                            }
+                        };
+                        fit(ui, pos2(x, y + 178.), width, tip, 12.5, tone, false);
+                        ui.interact(area(x,y+164.,width,26.),ui.id().with("startup_note"),Sense::hover()).on_hover_text(tip);
+                        text(ui, x, y + 218., lang.tr("Windows 防火墙"), 14., INK);
                         let fw = self.fw_state.load(Ordering::SeqCst);
                         if fw == FW_UNKNOWN && !cfg!(test) {
                             self.check_firewall(ctx);
                         }
                         let (fw_text, fw_tone, fw_btn) = match fw {
-                            FW_ALLOWED => ("已放行，局域网设备可正常访问", TEAL, "重新放行"),
-                            FW_MISSING => ("未放行，其他设备可能无法访问", GOLD, "申请放行"),
-                            FW_BUSY => ("正在等待系统管理员授权…", GRAY, "授权中…"),
-                            _ => ("正在检测防火墙规则…", GRAY, "检测中…"),
+                            FW_ALLOWED => (lang.tr("已放行，局域网设备可正常访问"), TEAL, lang.tr("重新放行")),
+                            FW_MISSING => (lang.tr("未放行，其他设备可能无法访问"), GOLD, lang.tr("申请放行")),
+                            FW_BUSY => (lang.tr("正在等待系统管理员授权…"), GRAY, lang.tr("授权中…")),
+                            _ => (lang.tr("正在检测防火墙规则…"), GRAY, lang.tr("检测中…")),
                         };
-                        let fw_box = area(x, y + 198., width - 118., 36.);
+                        let fw_box = area(x, y + 238., width - 118., 36.);
                         card(ui, fw_box, 8, BG, BG);
                         ui.painter()
                             .circle_filled(fw_box.left_center() + vec2(14., 0.), 3.5, fw_tone);
@@ -296,7 +327,7 @@ impl Desktop {
                             fw_tone,
                             false,
                         );
-                        let fw_action = area(x + width - 108., y + 198., 108., 36.);
+                        let fw_action = area(x + width - 108., y + 238., 108., 36.);
                         if fw == FW_BUSY || fw == FW_CHECKING {
                             card(ui, fw_action, 9, BG, LINE);
                             center(ui, fw_action.center(), fw_btn, 13.5, GRAY, false);
@@ -310,34 +341,34 @@ impl Desktop {
                         ) {
                             self.request_firewall(ctx);
                         }
-                        let area_info = area(x, y + 248., width, 98.);
+                        let area_info = area(x, y + 288., width, 98.);
                         card(ui, area_info, 9, BG, BG);
                         icon(ui, area_info.min + vec2(20., 23.), ic::INFO, 17., TEAL);
                         text(
                             ui,
                             x + 36.,
-                            y + 271.,
-                            "仅选择可信网络的 IPv4 地址，修改后需重新发链接。",
+                            y + 311.,
+                            lang.tr("仅选择可信网络的 IPv4 地址，修改后需重新发链接。"),
                             13.,
                             GRAY,
                         );
                         text(
                             ui,
                             x + 36.,
-                            y + 297.,
-                            "使用 HTTP 明文传输。退出后停止服务，重开恢复。",
+                            y + 337.,
+                            lang.tr("使用 HTTP 明文传输。退出后停止服务，重开恢复。"),
                             13.,
                             GRAY,
                         );
                         text(
                             ui,
                             x + 36.,
-                            y + 323.,
-                            "使用空闲的 80 端口，链接中就可以省略端口号。",
+                            y + 363.,
+                            lang.tr("使用空闲的 80 端口，链接中就可以省略端口号。"),
                             13.,
                             TEAL,
                         );
-                        if accept(ui, "保存设置", TEAL) {
+                        if accept(ui, lang.tr("保存设置"), TEAL) {
                             if let Ok(n) = port.trim().parse::<u16>()
                                 && n > 0
                                 && options.contains(ip)
@@ -346,15 +377,20 @@ impl Desktop {
                                 next.ip = *ip;
                                 next.port = n;
                                 next.close_action = *close_action;
-                                match self.apply(next) {
+                                let save = || self.apply(next);
+                                let result = match startup {
+                                    Ok(setting) => setting.save_with(save),
+                                    Err(_) => save(),
+                                };
+                                match result {
                                     Ok(()) => {
                                         close = true;
-                                        self.notify("设置已保存")
+                                        self.notify(lang.tr("设置已保存"))
                                     }
                                     Err(e) => self.error = e,
                                 }
                             } else {
-                                self.error = "请选有效地址，端口范围为 1 到 65535。".into()
+                                self.error = lang.tr("请选有效地址，端口范围为 1 到 65535。").into()
                             }
                         }
                     }
@@ -365,9 +401,9 @@ impl Desktop {
                             pos2(x, y + 24.),
                             width,
                             if live {
-                                "当前有共享正在运行"
+                                lang.tr("当前有共享正在运行")
                             } else {
-                                "要缩小到系统托盘还是直接退出？"
+                                lang.tr("要缩小到系统托盘还是直接退出？")
                             },
                             16.,
                             INK,
@@ -378,21 +414,21 @@ impl Desktop {
                             x,
                             y + 52.,
                             if live {
-                                "缩小到托盘可继续后台共享，直接退出将停止服务。"
+                                lang.tr("缩小到托盘可继续后台共享，直接退出将停止服务。")
                             } else {
-                                "缩小到托盘后，双击右下角托盘图标可随时恢复窗口。"
+                                lang.tr("缩小到托盘后，双击右下角托盘图标可随时恢复窗口。")
                             },
                             13.5,
                             GRAY,
                         );
                         let mut kid =
                             ui.new_child(UiBuilder::new().max_rect(area(x, y + 76., width, 28.)));
-                        kid.checkbox(remember, "记住我的选择（可在设置中更改）");
+                        kid.checkbox(remember, lang.tr("记住我的选择（可在设置中更改）"));
                         if btn(
                             ui,
                             area(x + width - 224., bottom, 94., 40.),
                             "",
-                            "直接退出",
+                            lang.tr("直接退出"),
                             W,
                             GRAY,
                         ) {
@@ -406,7 +442,7 @@ impl Desktop {
                             ui,
                             area(x + width - 120., bottom, 120., 40.),
                             "",
-                            "缩小到托盘",
+                            lang.tr("缩小到托盘"),
                             TEAL,
                             W,
                         ) {
@@ -422,7 +458,7 @@ impl Desktop {
                             ui,
                             pos2(x, y + 24.),
                             width,
-                            "未检测到 RustShare 防火墙放行规则",
+                            lang.tr("未检测到 RustShare 防火墙放行规则"),
                             16.,
                             INK,
                             true,
@@ -431,7 +467,7 @@ impl Desktop {
                             ui,
                             x,
                             y + 52.,
-                            "其他局域网设备可能被 Windows 防火墙拦截而无法访问。",
+                            lang.tr("其他局域网设备可能被 Windows 防火墙拦截而无法访问。"),
                             13.5,
                             GRAY,
                         );
@@ -439,7 +475,7 @@ impl Desktop {
                             ui,
                             x,
                             y + 76.,
-                            "点击“允许放行”将申请管理员权限加入白名单。",
+                            lang.tr("点击“允许放行”将申请管理员权限加入白名单。"),
                             13.5,
                             GRAY,
                         );
@@ -447,7 +483,7 @@ impl Desktop {
                             ui,
                             area(x + width - 217., bottom, 87., 40.),
                             "",
-                            "暂不",
+                            lang.tr("暂不"),
                             W,
                             GRAY,
                         ) {
@@ -457,7 +493,7 @@ impl Desktop {
                             ui,
                             area(x + width - 120., bottom, 120., 40.),
                             "",
-                            "允许放行",
+                            lang.tr("允许放行"),
                             TEAL,
                             W,
                         ) {
@@ -472,11 +508,11 @@ impl Desktop {
                                 ui,
                                 x,
                                 y + 52.,
-                                "原链接将失效，电脑上的文件会保留。",
+                                lang.tr("原链接将失效，电脑上的文件会保留。"),
                                 14.,
                                 GRAY,
                             );
-                            if accept(ui, "移除分享", RED) {
+                            if accept(ui, lang.tr("移除分享"), RED) {
                                 let mut next = cfg.clone();
                                 next.shares.retain(|s| s.id != *id);
                                 self.change(next);
@@ -492,7 +528,7 @@ impl Desktop {
                         ui,
                         pos2(x, bottom - 22.),
                         width,
-                        &self.error,
+                        lang.tr(&self.error),
                         13.,
                         RED,
                         false,
@@ -502,7 +538,7 @@ impl Desktop {
                         ui.id().with("err"),
                         Sense::hover(),
                     )
-                    .on_hover_text(&self.error);
+                    .on_hover_text(lang.tr(&self.error));
                 }
             });
         if !close && !modal.should_close() && self.dialog.is_none() {
@@ -510,7 +546,49 @@ impl Desktop {
         }
     }
 
+    fn file_link(&mut self, ui: &mut Ui, cfg: &Config, r: Rect, f: &mut Form) {
+        let lang = cfg.language;
+        let x = r.left();
+        let y = r.top();
+        text(ui, x, y, lang.tr("自定义链接（可选）"), 14., INK);
+        // Validate the full pasted address instead of truncating it to a different link.
+        let field = area(x, y + 18., r.width(), 36.);
+        let edit = text_field(
+            "file_alias",
+            field,
+            &mut f.file_alias,
+            lang.tr("只填网址最后一段，例如 baobiao 或 周报"),
+        );
+        if ui.place(field, edit).changed() {
+            self.error.clear();
+        }
+        let (hint, tone) = match cfg.file_alias(f.id.as_deref().unwrap_or(""), &f.file_alias) {
+            Ok(Some(alias)) => (
+                http_url((cfg.ip, cfg.port).into(), &state::alias_path(&alias)),
+                TEAL,
+            ),
+            Ok(None) => (lang.tr("留空使用随机链接").to_owned(), GRAY),
+            Err(reason) => {
+                self.error = reason.to_owned();
+                return;
+            }
+        };
+        let preview = area(x + 140., y - 12., r.width() - 140., 24.);
+        fit(
+            ui,
+            preview.left_center(),
+            preview.width(),
+            &hint,
+            12.5,
+            tone,
+            false,
+        );
+        ui.interact(preview, ui.id().with("link_preview"), Sense::hover())
+            .on_hover_text(hint);
+    }
+
     fn form(&mut self, ui: &mut Ui, cfg: &Config, r: Rect, f: &mut Form) {
+        let lang = cfg.language;
         let x = r.min.x;
         let y = r.min.y;
         let w = r.width();
@@ -531,8 +609,8 @@ impl Desktop {
             f.paths[0].display().to_string()
         } else {
             format!(
-                "已选择 {} 项 · {}",
-                f.paths.len(),
+                "{} · {}",
+                lang.with("已选择 {} 项", f.paths.len()),
                 files::label(&f.paths[0])
             )
         };
@@ -546,14 +624,16 @@ impl Desktop {
                     .collect::<Vec<_>>()
                     .join("\n"),
             );
+        let spacing = if inbox { 78. } else { 72. };
+        let title_y = y + if inbox { 84. } else { 78. };
         text(
             ui,
             x,
-            y + 84.,
+            title_y,
             if inbox {
-                "收集任务名称"
+                lang.tr("收集任务名称")
             } else {
-                "分享名称"
+                lang.tr("分享名称")
             },
             14.,
             INK,
@@ -561,48 +641,53 @@ impl Desktop {
         input(
             ui,
             "title",
-            area(x, y + 102., w, 36.),
+            area(x, title_y + 18., w, 36.),
             &mut f.name,
-            "输入名称",
+            lang.tr("输入名称"),
             false,
         );
-        text(ui, x, y + 162., "访客权限", 14., INK);
+        let mut access_y = title_y + spacing;
+        if !inbox {
+            self.file_link(ui, cfg, area(x, access_y, w, 54.), f);
+            access_y += spacing;
+        }
+        text(ui, x, access_y, lang.tr("访客权限"), 14., INK);
         let half = (w - 16.) / 2.;
         let z = x + half + 16.;
         if folder && !inbox {
             pick(
                 ui,
-                area(x, y + 180., half, 36.),
+                area(x, access_y + 18., half, 36.),
                 "mode",
-                f.mode.label(),
+                lang.tr(f.mode.label()),
                 |ui| {
-                    ui.selectable_value(&mut f.mode, Mode::Read, "只读分享");
-                    ui.selectable_value(&mut f.mode, Mode::Exchange, "双向共享");
+                    ui.selectable_value(&mut f.mode, Mode::Read, lang.tr("只读分享"));
+                    ui.selectable_value(&mut f.mode, Mode::Exchange, lang.tr("双向共享"));
                 },
             );
         } else {
-            card(ui, area(x, y + 180., half, 35.), 8, BG, BG);
+            card(ui, area(x, access_y + 18., half, 35.), 8, BG, BG);
             text(
                 ui,
                 x + 11.,
-                y + 197.,
+                access_y + 35.,
                 if inbox {
-                    "仅上传，按提交人归档"
+                    lang.tr("仅上传，按提交人归档")
                 } else {
-                    "仅预览和下载"
+                    lang.tr("仅预览和下载")
                 },
                 14.,
                 INK,
             );
         }
-        text(ui, z, y + 162., "有效期", 14., INK);
+        text(ui, z, access_y, lang.tr("有效期"), 14., INK);
         let options = [
-            (600, "10 分钟"),
-            (3600, "1 小时"),
-            (86400, "24 小时"),
-            (604800, "7 天"),
-            (2592000, "30 天"),
-            (0, "长期有效"),
+            (600, lang.tr("10 分钟")),
+            (3600, lang.tr("1 小时")),
+            (86400, lang.tr("24 小时")),
+            (604800, lang.tr("7 天")),
+            (2592000, lang.tr("30 天")),
+            (0, lang.tr("长期有效")),
         ];
         let label = options
             .iter()
@@ -611,63 +696,88 @@ impl Desktop {
             .unwrap_or_else(|| {
                 old.map(|s| {
                     if s.expired() {
-                        "已过期，请修改".into()
+                        lang.tr("已过期，请修改").into()
                     } else {
-                        lifetime(s.expires)
+                        lifetime(s.expires, lang)
                     }
                 })
                 .unwrap_or_default()
             });
-        pick(ui, area(z, y + 180., half, 36.), "expiry", &label, |ui| {
-            for (v, n) in options {
-                ui.selectable_value(&mut f.expiry, Some(v), n);
-            }
-        });
-        text(ui, x, y + 240., "访问密码（可选）", 14., INK);
+        pick(
+            ui,
+            area(z, access_y + 18., half, 36.),
+            "expiry",
+            &label,
+            |ui| {
+                for (v, n) in options {
+                    ui.selectable_value(&mut f.expiry, Some(v), n);
+                }
+            },
+        );
+        let password_y = access_y + spacing;
+        text(ui, x, password_y, lang.tr("访问密码（可选）"), 14., INK);
         let writable = f.mode != Mode::Read;
         if has_pw {
-            let mut kid =
-                ui.new_child(UiBuilder::new().max_rect(area(x + 138., y + 223., 96., 34.)));
-            if kid.checkbox(&mut f.clear_password, "移除").changed() {
+            let mut kid = ui.new_child(UiBuilder::new().max_rect(area(
+                x + half - 81.,
+                password_y - 17.,
+                96.,
+                34.,
+            )));
+            if kid
+                .checkbox(&mut f.clear_password, lang.tr("移除"))
+                .changed()
+            {
                 f.password.clear()
             }
         }
         let v = if has_pw && !f.clear_password {
-            "留空保留原密码"
+            lang.tr("留空保留原密码")
         } else {
-            "至少 4 位"
+            lang.tr("至少 4 位")
         };
         if !f.clear_password {
             input(
                 ui,
                 "password",
-                area(x, y + 258., if writable { half } else { w }, 36.),
+                area(x, password_y + 18., if writable { half } else { w }, 36.),
                 &mut f.password,
                 v,
                 true,
             );
         } else {
-            text(ui, x, y + 275., "将移除密码", 13., GOLD)
+            text(ui, x, password_y + 35., lang.tr("将移除密码"), 13., GOLD)
         }
         if writable {
-            text(ui, z, y + 240., "单文件上限（MB）", 14., INK);
+            text(ui, z, password_y, lang.tr("单文件上限（MB）"), 14., INK);
             input(
                 ui,
                 "max",
-                area(z, y + 258., half, 36.),
+                area(z, password_y + 18., half, 36.),
                 &mut f.max_mb,
                 "2048",
                 false,
             );
         }
         let help = match f.mode {
-            Mode::Inbox => "只允许提交。访客无法查看收件箱，同名文件自动编号。",
-            Mode::Read if folder => "访客可以浏览、预览、下载当前目录及其子目录的文件。",
-            Mode::Read => "访客可以预览和下载所选项目，原文件留在本机。",
-            Mode::Exchange => "所有访客都能浏览、下载和上传文件，不能覆盖或删除。",
-            Mode::Private => "需要使用账号登录。",
+            Mode::Inbox => lang.tr("只允许提交。访客无法查看收件箱，同名文件自动编号。"),
+            Mode::Read if folder => lang.tr("访客可以浏览、预览、下载当前目录及其子目录的文件。"),
+            Mode::Read
+                if !f.file_alias.trim().is_empty()
+                    && f.password.is_empty()
+                    && (!has_pw || f.clear_password) =>
+            {
+                lang.tr("自定义链接容易被猜到。分享私密文件时，建议设置访问密码。")
+            }
+            Mode::Read => lang.tr("访客可以预览和下载所选项目，原文件留在本机。"),
+            Mode::Exchange => lang.tr("所有访客都能浏览、下载和上传文件，不能覆盖或删除。"),
+            Mode::Private => lang.tr("需要使用账号登录。"),
         };
-        icon(ui, pos2(x + 9., y + 322.), ic::SHIELD_CHECK, 17., TEAL);
-        text(ui, x + 25., y + 322., help, 13., GRAY);
+        let help_y = password_y + 82.;
+        icon(ui, pos2(x + 9., help_y), ic::SHIELD_CHECK, 17., TEAL);
+        let hint = ui
+            .painter()
+            .layout(help.into(), FontId::proportional(13.), GRAY, w - 25.);
+        ui.painter().galley(pos2(x + 25., help_y - 9.), hint, GRAY);
     }
 }

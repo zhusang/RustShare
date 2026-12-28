@@ -3,9 +3,14 @@
 mod files;
 mod firewall;
 mod gui;
+mod language;
 mod server;
+mod startup;
 mod state;
 
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+const APP_VERSION: &str = concat!("v", env!("CARGO_PKG_VERSION"));
 const MARK: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/mark.rgba"));
 
 fn launch() -> Result<(), String> {
@@ -16,14 +21,19 @@ fn launch() -> Result<(), String> {
         .map(std::path::PathBuf::from)
         .unwrap_or(dir);
     let store = state::Store::load(dir)?;
+    let launch = startup::Mode::launch_mode();
+    if launch != startup::Mode::Off {
+        startup::wait_for_network(&store.config.read().unwrap());
+    }
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(3)
         .enable_all()
         .build()
         .map_err(|e| e.to_string())?;
+    let language = store.config.read().unwrap().language;
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
-            .with_title("RustShare  ·  局域网文件共享")
+            .with_title(language.window_title())
             .with_inner_size([1000., 680.])
             .with_min_inner_size([840., 580.])
             .with_drag_and_drop(true)
@@ -38,7 +48,19 @@ fn launch() -> Result<(), String> {
     eframe::run_native(
         "RustShare",
         options,
-        Box::new(move |cc| Ok(Box::new(gui::Desktop::new(&cc.egui_ctx, store, runtime)))),
+        Box::new(move |cc| {
+            let window = cc.window_handle().ok().and_then(|h| match h.as_raw() {
+                RawWindowHandle::Win32(w) => Some(w.hwnd),
+                _ => None,
+            });
+            Ok(Box::new(gui::Desktop::new(
+                &cc.egui_ctx,
+                store,
+                runtime,
+                window,
+                launch,
+            )))
+        }),
     )
     .map_err(|e| e.to_string())
 }

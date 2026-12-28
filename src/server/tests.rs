@@ -73,12 +73,13 @@ fn local_server_flow() {
     let exchange = share(&data, Mode::Exchange);
     let mut locked = share(&file, Mode::Read);
     locked.password = Some(Password::new("安全测试123"));
+    locked.alias = Some("video".into());
     let mut gone = read.clone();
     gone.id = state::token();
     gone.expires = now() - 1;
     assert!(dropbox.overlaps(&share(&inbox, Mode::Read)));
     assert!(!read.overlaps(&dropbox));
-    assert!(files::prepare(&[tmp.path().into()], &app).is_err());
+    assert!(files::prepare(&[tmp.path().into()], &app, Default::default()).is_err());
     let mut cfg = Config {
         shares: vec![
             read.clone(),
@@ -144,6 +145,16 @@ fn local_server_flow() {
         assert_eq!(get(&dropbox,"/file?path=Lin/file.txt").send().await.unwrap().status(),403);
         assert_eq!(get(&dropbox,"/list?path=Lin").send().await.unwrap().status(),403);
         assert_eq!(get(&locked,"/list").send().await.unwrap().status(),401);
+        let video = format!("http://{}/video", server.addr);
+        let download = || client.get(format!("{video}/file")).query(&[("path","你好 a.mp4")]);
+        assert_eq!(download().send().await.unwrap().status(), 401);
+        let login = client.post(format!("{video}/access")).header("x-rustshare","1")
+            .json(&json!({"password":"安全测试123"})).send().await.unwrap();
+        let session = login.headers()[h::SET_COOKIE].to_str().unwrap();
+        assert!(session.contains("Path=/video/;"));
+        let video_cookie = session.split(';').next().unwrap();
+        let content = download().header(h::COOKIE,video_cookie).send().await.unwrap();
+        assert_eq!(content.text().await.unwrap(),"1234567890");
         let auth=|pw:&str|client.post(format!("{}/access",url(&locked))).header("x-rustshare","1").json(&json!({"password":pw})).send();
         assert_eq!(auth("bad").await.unwrap().status(),401);
         let res=auth("安全测试123").await.unwrap();
@@ -154,6 +165,7 @@ fn local_server_flow() {
         cfg.shares[3].enabled=false;
         db.save(cfg.clone()).unwrap();
         assert_eq!(verified().await.unwrap().status(),410);
+        assert_eq!(download().header(h::COOKIE,video_cookie).send().await.unwrap().status(),410);
         cfg.shares[3].enabled=true;
         db.save(cfg.clone()).unwrap();
         assert_eq!(verified().await.unwrap().status(),401);
@@ -208,6 +220,49 @@ fn named_links_and_legacy_config() {
     assert_eq!(cfg.alias_for(&second.id, &second.name), "项目 #1-2");
     cfg.shares[0].alias = Some("ReadMe".into());
     assert_eq!(cfg.alias_for("", "readme"), "readme-2");
+}
+
+#[test]
+fn file_aliases_share_the_directory_namespace() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("报表.txt");
+    fs::write(&path, "sample").unwrap();
+    let mut cfg = Config::default();
+    assert_eq!(cfg.file_alias("", "  "), Ok(None));
+    for invalid in [
+        "/",
+        ".",
+        "..",
+        "a/b",
+        "a\\b",
+        "a\nb",
+        "http://host/x",
+        "s",
+        "Reader",
+        "CATALOG.JSON",
+        "favicon.ico",
+    ] {
+        assert!(cfg.file_alias("", invalid).is_err(), "{invalid}");
+    }
+    assert!(cfg.file_alias("", &"长".repeat(129)).is_err());
+
+    let mut file = share(&path, Mode::Read);
+    file.alias = cfg.file_alias(&file.id, " /Report #1 ").unwrap();
+    file.listed = true;
+    assert_eq!(file.link_path(), "/Report%20%231");
+    assert_eq!(file.display_name(), file.name);
+    assert!(!file.on_home());
+    file.enabled = false;
+    cfg.shares.push(file.clone());
+    assert_eq!(cfg.file_alias(&file.id, "Report #1").unwrap(), file.alias);
+    assert!(cfg.file_alias("", "report #1").is_err());
+    assert_eq!(cfg.alias_for("", "report #1"), "report #1-2");
+
+    let mut directory = share(tmp.path(), Mode::Read);
+    directory.alias = Some("资料".into());
+    directory.expires = now() - 1;
+    cfg.shares.push(directory);
+    assert!(cfg.file_alias(&file.id, "资料").is_err());
 }
 
 #[test]
@@ -368,10 +423,11 @@ fn browser_fixture() {
     private.id = state::token();
     private.name = "项目文档".into();
     private.mode = Mode::Private;
+    let single = share(&root.join("课程说明.txt"), Mode::Read);
     let mut cfg = Config {
         ip: Ipv4Addr::LOCALHOST,
         running: true,
-        shares: vec![team, drops, exchange, private],
+        shares: vec![team, drops, exchange, private, single],
         ..Default::default()
     };
     for (name, mode) in [("直播间工具", Mode::Read), ("照片交换", Mode::Exchange)] {
@@ -381,8 +437,11 @@ fn browser_fixture() {
         s.name = name.into();
         cfg.shares.push(s);
     }
-    for i in [0, 2, 3, 4, 5] {
+    for i in 0..cfg.shares.len() {
         let s = &cfg.shares[i];
+        if !s.folder || s.mode == Mode::Inbox {
+            continue;
+        }
         cfg.shares[i].alias = Some(cfg.alias_for(&s.id, &s.name));
         cfg.shares[i].listed = true;
     }
@@ -392,7 +451,7 @@ fn browser_fixture() {
     let urls: Vec<_> = cfg
         .shares
         .iter()
-        .take(4)
+        .take(5)
         .map(|s| format!("http://{}{}", server.addr, s.link_path()))
         .collect();
     let manifest = std::path::Path::new(".work/fixture.json");

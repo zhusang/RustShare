@@ -1,7 +1,50 @@
 use super::*;
 
 impl Desktop {
+    fn language_picker(&mut self, ui: &mut Ui, right: f32, space: f32, lang: Language) {
+        let wide = space >= 120.;
+        let width = if wide { 114. } else { 36. };
+        let r = area(right - width, 19., width, 36.);
+        let response = hit(ui, r, "language").on_hover_text("语言 / Language / 言語 / 언어");
+        if response.hovered() {
+            card(ui, r, 8, MINT, MINT);
+        }
+        icon(
+            ui,
+            r.left_center() + vec2(18., 0.),
+            ic::TRANSLATE,
+            20.,
+            TEAL,
+        );
+        if wide {
+            center(
+                ui,
+                r.left_center() + vec2(64., 0.),
+                lang.name(),
+                13.,
+                INK,
+                false,
+            );
+            icon(
+                ui,
+                r.right_center() - vec2(12., 0.),
+                ic::CARET_DOWN,
+                12.,
+                GRAY,
+            );
+        }
+        Popup::menu(&response).width(136.).show(|ui| {
+            for choice in Language::ALL {
+                if ui.selectable_label(choice == lang, choice.name()).clicked() {
+                    self.set_language(ui.ctx(), choice);
+                    ui.close();
+                }
+            }
+        });
+    }
+
     pub(super) fn dashboard(&mut self, ui: &mut Ui, cfg: &Config) {
+        let lang = cfg.language;
         let screen = ui.max_rect();
         let w = screen.width();
         let h = screen.height();
@@ -16,31 +59,45 @@ impl Desktop {
             area(0., 0., 1., 1.),
             W,
         );
-        heading(ui, margin + 48., 35., "RustShare", 21., INK);
+        let name = heading(ui, margin + 48., 35., "RustShare", 21., INK);
+        let version = ui.painter().text(
+            pos2(name.right() + 10., 38.),
+            Align2::LEFT_CENTER,
+            crate::APP_VERSION,
+            FontId::proportional(13.),
+            GRAY,
+        );
         let has = cfg.shares.iter().any(Share::active);
         let live = self.server.is_some();
         if live
             && btn(
                 ui,
-                area(margin + 181., 19., 122., 36.),
+                area(version.right() + 22., 19., 122., 36.),
                 ic::HOUSE,
-                "共享首页",
+                lang.tr("共享首页"),
                 MINT,
                 TEAL,
             )
         {
             self.link(None)
         }
+        let picker_end = right - if has { 372. } else { 335. };
+        self.language_picker(
+            ui,
+            picker_end,
+            picker_end - version.right() - if live { 144. } else { 0. },
+            lang,
+        );
         let ip = format!("{}:{}", cfg.ip, cfg.port);
         let label = if live {
-            "服务运行中"
+            lang.tr("服务运行中")
         } else if has {
-            "服务已停止"
+            lang.tr("服务已停止")
         } else {
-            "等待分享"
+            lang.tr("等待分享")
         };
         let status = area(right - 327., 20., 244., 34.);
-        let network = hit(ui, status, "网络状态").on_hover_text("选择网卡和端口");
+        let network = hit(ui, status, "网络状态").on_hover_text(lang.tr("选择网卡和端口"));
         let tone = if live { TEAL } else { GRAY };
         card(
             ui,
@@ -62,9 +119,9 @@ impl Desktop {
                 area(right - 366., 19., 34., 35.),
                 if live { ic::PAUSE } else { ic::PLAY },
                 if live {
-                    "停止全部共享"
+                    lang.tr("停止全部共享")
                 } else {
-                    "启动共享服务"
+                    lang.tr("启动共享服务")
                 },
                 TEAL,
             )
@@ -78,7 +135,7 @@ impl Desktop {
                 ui,
                 area(right - 78., 19., 36., 35.),
                 ic::ARROW_LINE_DOWN,
-                "隐藏到系统托盘，继续共享",
+                lang.tr("隐藏到系统托盘，继续共享"),
                 GRAY,
             )
         {
@@ -88,7 +145,7 @@ impl Desktop {
             ui,
             area(right - 36., 19., 36., 35.),
             ic::GEAR,
-            "设置",
+            lang.tr("设置"),
             GRAY,
         ) {
             self.network()
@@ -96,22 +153,22 @@ impl Desktop {
         let cw = (width - 32.) / 3.;
         let cards = [
             (
-                "分享文件",
-                "选择一个或多个文件",
+                lang.tr("分享文件"),
+                lang.tr("选择一个或多个文件"),
                 ic::PAPER_PLANE_TILT,
                 W,
                 TEAL,
             ),
             (
-                "共享目录",
-                "持续分享文件夹里的内容",
+                lang.tr("共享目录"),
+                lang.tr("持续分享文件夹里的内容"),
                 ic::FOLDER_OPEN,
                 BLUE,
                 SKY,
             ),
             (
-                "收集文件",
-                "按提交人自动归档",
+                lang.tr("收集文件"),
+                lang.tr("按提交人自动归档"),
                 ic::TRAY_ARROW_DOWN,
                 GOLD,
                 SAND,
@@ -181,12 +238,15 @@ impl Desktop {
                 self.create(paths, if i == 2 { Mode::Inbox } else { Mode::Read })
             }
         }
-        for (i, label) in ["我的共享", "传输记录"].into_iter().enumerate() {
-            let x = margin + i as f32 * 106.;
-            let r = area(x, 261., 89., 46.);
+        for (i, label) in [lang.tr("我的共享"), lang.tr("传输记录")]
+            .into_iter()
+            .enumerate()
+        {
+            let x = margin + i as f32 * 126.;
+            let r = area(x, 261., 115., 46.);
             let on = (i == 1) == self.history;
             let resp = hit(ui, r, label);
-            heading(
+            let tab = heading(
                 ui,
                 x,
                 285.,
@@ -201,7 +261,7 @@ impl Desktop {
                 },
             );
             if on {
-                card(ui, area(x, 305., 72., 3.), 2, TEAL, TEAL)
+                card(ui, area(x, 305., tab.width(), 3.), 2, TEAL, TEAL)
             }
             if resp.clicked() {
                 self.history = i == 1
@@ -210,7 +270,10 @@ impl Desktop {
         if !self.history {
             let filter = area(right - 216., 268., 216., 34.);
             card(ui, filter, 10, rgb(231, 237, 241), Color32::TRANSPARENT);
-            for (i, name) in ["全部", "共享中", "已停止"].into_iter().enumerate() {
+            for (i, name) in [lang.tr("全部"), lang.tr("共享中"), lang.tr("已停止")]
+                .into_iter()
+                .enumerate()
+            {
                 let r = area(filter.min.x + 3. + 70. * i as f32, 271., 70., 28.);
                 let response = hit(ui, r, name);
                 let active = self.filter == i as u8;
@@ -235,14 +298,14 @@ impl Desktop {
             }
         } else {
             let r = area(right - 86., 269., 86., 34.);
-            if btn(ui, r, "", "清空记录", W, GRAY) {
+            if btn(ui, r, "", lang.tr("清空记录"), W, GRAY) {
                 self.db.log.lock().unwrap().events.clear()
             }
             text(
                 ui,
                 right - 285.,
                 285.,
-                "本次运行，最近 200 条记录",
+                lang.tr("本次运行，最近 200 条记录"),
                 13.,
                 GRAY,
             );
@@ -250,7 +313,7 @@ impl Desktop {
         let body = area(margin, 323., width, h - 379.);
         card(ui, body, 16, W, LINE);
         if self.history {
-            self.logs(ui, body)
+            self.logs(ui, body, lang)
         } else {
             self.shares(ui, cfg, body)
         }
@@ -260,29 +323,27 @@ impl Desktop {
             margin + 27.,
             h - 28.,
             if cfg.ip.is_loopback() {
-                "仅本机可访问，请在网络设置中选择局域网地址"
+                lang.tr("仅本机可访问，请在网络设置中选择局域网地址")
             } else {
-                "请连接同一局域网  ·  HTTP 传输，仅限可信网络"
+                lang.tr("请连接同一局域网  ·  HTTP 传输，仅限可信网络")
             },
             12.5,
             GRAY,
         );
-        let msg = if live {
-            match cfg.close_action {
-                CloseAction::Tray => "关闭窗口将缩小到托盘，继续共享",
-                CloseAction::Ask => "关闭窗口可选择缩小到托盘或退出",
-                CloseAction::Exit => "关闭窗口将停止共享，可点击右上角隐藏到托盘",
-            }
-        } else {
-            concat!("RustShare  v", env!("CARGO_PKG_VERSION"))
-        };
-        ui.painter().text(
-            pos2(right, h - 28.),
-            Align2::RIGHT_CENTER,
-            msg,
-            FontId::proportional(12.5),
-            GRAY,
-        );
+        if live {
+            let msg = match cfg.close_action {
+                CloseAction::Tray => lang.tr("关闭窗口将缩小到托盘，继续共享"),
+                CloseAction::Ask => lang.tr("关闭窗口可选择缩小到托盘或退出"),
+                CloseAction::Exit => lang.tr("关闭窗口将停止共享，可点击右上角隐藏到托盘"),
+            };
+            ui.painter().text(
+                pos2(right, h - 28.),
+                Align2::RIGHT_CENTER,
+                msg,
+                FontId::proportional(12.5),
+                GRAY,
+            );
+        }
     }
     fn empty(&self, ui: &Ui, r: Rect, title: &str, msg: &str, log: bool) {
         let p = r.center() - vec2(0., 29.);
@@ -311,6 +372,7 @@ impl Desktop {
     }
 
     fn shares(&mut self, ui: &mut Ui, cfg: &Config, r: Rect) {
+        let lang = cfg.language;
         let live = self.server.is_some();
         let shows: Vec<_> = cfg
             .shares
@@ -322,12 +384,18 @@ impl Desktop {
                 self.empty(
                     ui,
                     r,
-                    "拖入文件或文件夹",
-                    "从上方选择一种分享方式，也可以直接拖到这里",
+                    lang.tr("拖入文件或文件夹"),
+                    lang.tr("从上方选择一种分享方式，也可以直接拖到这里"),
                     false,
                 )
             } else {
-                self.empty(ui, r, "没有符合条件的分享", "试试切换到“全部”", false)
+                self.empty(
+                    ui,
+                    r,
+                    lang.tr("没有符合条件的分享"),
+                    lang.tr("试试切换到“全部”"),
+                    false,
+                )
             }
             return;
         }
@@ -365,9 +433,9 @@ impl Desktop {
                                 "{}\n{}",
                                 s.root().display(),
                                 if running {
-                                    "查看二维码"
+                                    lang.tr("查看二维码")
                                 } else {
-                                    "编辑分享"
+                                    lang.tr("编辑分享")
                                 }
                             ),
                         );
@@ -381,19 +449,19 @@ impl Desktop {
                             true,
                         );
                         let extra = if s.password.is_some() {
-                            "  ·  有密码"
+                            lang.tr("  ·  有密码")
                         } else {
                             ""
                         };
                         let people = if s.accounts.is_empty() {
                             String::new()
                         } else {
-                            format!("  ·  {} 个用户", s.accounts.len())
+                            lang.with("  ·  {} 个用户", s.accounts.len())
                         };
                         let sub = format!(
                             "{}{people}  ·  {}{extra}",
-                            s.guest_label(),
-                            lifetime(s.expires)
+                            lang.tr(s.guest_label()),
+                            lifetime(s.expires, lang)
                         );
                         fit(ui, pos2(label_x, y + 13.), cap + 8., &sub, 12., GRAY, false);
                         if tip.clicked() {
@@ -404,13 +472,13 @@ impl Desktop {
                             }
                         }
                         let status = if s.expired() {
-                            "已过期"
+                            lang.tr("已过期")
                         } else if !s.enabled {
-                            "已暂停"
+                            lang.tr("已暂停")
                         } else if !live {
-                            "未启动"
+                            lang.tr("未启动")
                         } else {
-                            "共享中"
+                            lang.tr("共享中")
                         };
                         let counts = self
                             .db
@@ -433,14 +501,17 @@ impl Desktop {
                                 ui.id().with("listed"),
                                 Sense::hover(),
                             )
-                            .on_hover_text("此目录显示在共享首页");
+                            .on_hover_text(lang.tr("此目录显示在共享首页"));
                         }
                         let stats = match s.mode {
-                            Mode::Inbox => format!("本次收 {} 份", counts[1]),
+                            Mode::Inbox => lang.with("本次收 {} 份", counts[1]),
                             Mode::Read if !s.accounts.iter().any(|a| a.writable) => {
-                                format!("下载 {} 次", counts[0])
+                                lang.with("下载 {} 次", counts[0])
                             }
-                            _ => format!("上传 {}  ·  下载 {}", counts[1], counts[0]),
+                            _ if lang == Language::Zh => {
+                                format!("上传 {}  ·  下载 {}", counts[1], counts[0])
+                            }
+                            _ => format!("↑ {}   ·   ↓ {}", counts[1], counts[0]),
                         };
                         fit(ui, pos2(mid - 3., y + 13.), 109., &stats, 12., GRAY, false);
                         if running {
@@ -448,7 +519,7 @@ impl Desktop {
                                 ui,
                                 area(controls, y - 17., 86., 34.),
                                 ic::QR_CODE,
-                                "扫码",
+                                lang.tr("扫码"),
                                 MINT,
                                 TEAL,
                             ) {
@@ -458,7 +529,7 @@ impl Desktop {
                                 ui,
                                 area(controls + 93., y - 17., 82., 34.),
                                 ic::COPY_SIMPLE,
-                                "复制",
+                                lang.tr("复制"),
                                 W,
                                 INK,
                             ) {
@@ -469,9 +540,9 @@ impl Desktop {
                             area(controls + 47., y - 17., 128., 34.),
                             if s.expired() { ic::CLOCK } else { ic::PLAY },
                             if s.expired() {
-                                "重新设置"
+                                lang.tr("重新设置")
                             } else {
-                                "恢复共享"
+                                lang.tr("恢复共享")
                             },
                             MINT,
                             TEAL,
@@ -493,14 +564,23 @@ impl Desktop {
                             }
                         }
                         let act = |i: f32| area(end - 142. + i * 36., y - 17., 33., 34.);
-                        if tool(ui, act(0.), ic::FOLDER_OPEN, "打开所在目录", GRAY) {
+                        if tool(ui, act(0.), ic::FOLDER_OPEN, lang.tr("打开所在目录"), GRAY) {
                             self.open_folder(s)
                         }
                         let editable = s.folder && s.mode != Mode::Inbox;
-                        let edit = if editable {
-                            btn(ui, act(1.).expand2(vec2(1., 0.)), "", "权限", MINT, TEAL)
+                        let edit = if editable && lang == Language::En {
+                            tool(ui, act(1.), ic::USER_GEAR, lang.tr("权限"), TEAL)
+                        } else if editable {
+                            btn(
+                                ui,
+                                act(1.).expand2(vec2(1., 0.)),
+                                "",
+                                lang.tr("权限"),
+                                MINT,
+                                TEAL,
+                            )
                         } else {
-                            tool(ui, act(1.), ic::PENCIL, "编辑分享", GRAY)
+                            tool(ui, act(1.), ic::PENCIL, lang.tr("编辑分享"), GRAY)
                         };
                         if edit {
                             self.edit(s)
@@ -511,9 +591,9 @@ impl Desktop {
                                 act(2.),
                                 if s.enabled { ic::PAUSE } else { ic::PLAY },
                                 if s.enabled {
-                                    "暂停此分享"
+                                    lang.tr("暂停此分享")
                                 } else {
-                                    "启用此分享"
+                                    lang.tr("启用此分享")
                                 },
                                 GRAY,
                             )
@@ -527,7 +607,7 @@ impl Desktop {
                             }
                             self.change(next)
                         }
-                        if tool(ui, act(3.), ic::TRASH, "移除分享", RED) {
+                        if tool(ui, act(3.), ic::TRASH, lang.tr("移除分享"), RED) {
                             self.dialog = Some(Dialog::Remove(s.id.clone()));
                             self.error.clear();
                         }
@@ -535,14 +615,14 @@ impl Desktop {
                 }
             });
     }
-    fn logs(&self, ui: &mut Ui, r: Rect) {
+    fn logs(&self, ui: &mut Ui, r: Rect, lang: Language) {
         let logs = self.db.log.lock().unwrap().events.clone();
         if logs.is_empty() {
             self.empty(
                 ui,
                 r,
-                "暂无传输记录",
-                "访客的浏览、预览、下载和上传会显示在这里",
+                lang.tr("暂无传输记录"),
+                lang.tr("访客的浏览、预览、下载和上传会显示在这里"),
                 true,
             );
             return;
@@ -570,12 +650,20 @@ impl Desktop {
                         "下载" => BLUE,
                         _ => GRAY,
                     };
-                    heading(ui, x + 87., y, e.action, 13., tone);
+                    heading(ui, x + 80., y, lang.tr(e.action), 13., tone);
                     fit(
                         ui,
                         pos2(x + 147., y),
                         155.,
-                        &format!("{} · {}", e.user, e.title),
+                        &format!(
+                            "{} · {}",
+                            if e.user == "访客" {
+                                lang.tr("访客")
+                            } else {
+                                &e.user
+                            },
+                            e.title
+                        ),
                         14.,
                         INK,
                         false,
@@ -585,7 +673,7 @@ impl Desktop {
                         pos2(x + 312., y),
                         w - 462.,
                         if e.file.is_empty() {
-                            "分享首页"
+                            lang.tr("分享首页")
                         } else {
                             &e.file
                         },

@@ -5,13 +5,16 @@ mod style;
 
 use crate::{
     files, firewall,
+    language::Language,
     server::Server,
+    startup,
     state::{self, Account, CloseAction, Config, Mode, Password, Share, Shared, now},
 };
 use eframe::egui::*;
 use egui_phosphor::regular as ic;
 use std::{
     net::{Ipv4Addr, SocketAddr},
+    num::NonZeroIsize,
     path::PathBuf,
     sync::{
         Arc, Mutex,
@@ -34,7 +37,13 @@ use tray_icon::{
 enum Dialog {
     Edit(Form),
     Link(Option<String>, Box<qrcodegen::QrCode>),
-    Network(Ipv4Addr, String, Vec<Ipv4Addr>, CloseAction),
+    Network {
+        ip: Ipv4Addr,
+        port: String,
+        options: Vec<Ipv4Addr>,
+        close_action: CloseAction,
+        startup: Result<startup::Setting, String>,
+    },
     Remove(String),
     Close(bool),
     Firewall,
@@ -50,6 +59,7 @@ struct Form {
     max_mb: String,
     directory: bool,
     named: bool,
+    file_alias: String,
     listed: Option<bool>,
     users: Vec<UserRow>,
 }
@@ -71,7 +81,7 @@ impl Form {
             )
     }
 
-    fn accounts(&self) -> Result<Vec<Account>, String> {
+    fn accounts(&self, lang: Language) -> Result<Vec<Account>, String> {
         if self.mode == Mode::Private && self.users.is_empty() {
             return Err("关闭访客访问前，请至少添加一个用户。".into());
         }
@@ -84,21 +94,21 @@ impl Form {
                 || name.chars().count() > 32
                 || name == "访客"
             {
-                return Err(format!(
+                return Err(lang.with(
                     "请填写第 {} 行的用户名，限 32 个字符，不能使用“访客”。",
-                    i + 1
+                    i + 1,
                 ));
             }
             if !seen.insert(name.to_lowercase()) {
-                return Err(format!("用户名“{name}”重复了。"));
+                return Err(lang.with("用户名“{}”重复了。", name));
             }
             let password = if row.password.is_empty() {
                 row.saved
                     .clone()
-                    .ok_or_else(|| format!("请为“{name}”设置登录密码。"))?
+                    .ok_or_else(|| lang.with("请为“{}”设置登录密码。", name))?
             } else {
                 if row.password.trim().chars().count() < 6 {
-                    return Err(format!("用户“{name}”的密码至少需要 6 个字符。"));
+                    return Err(lang.with("用户“{}”的密码至少需要 6 个字符。", name));
                 }
                 Password::new(&row.password)
             };
@@ -116,8 +126,9 @@ pub struct Desktop {
     db: Shared,
     rt: tokio::runtime::Runtime,
     server: Option<Server>,
-    _tray: Option<TrayIcon>,
+    tray: Option<Tray>,
     tray_enabled: bool,
+    start_in_tray: bool,
     quitting: Arc<AtomicBool>,
     fw_state: Arc<AtomicU8>,
     fw_prompted: bool,
@@ -130,7 +141,25 @@ pub struct Desktop {
     filter: u8,
 }
 
-fn tray(ctx: &Context, quitting: Arc<AtomicBool>) -> Option<TrayIcon> {
+struct Tray {
+    icon: TrayIcon,
+    show: MenuItem,
+    quit: MenuItem,
+}
+
+impl Tray {
+    fn translate(&self, lang: Language) {
+        self.show.set_text(lang.tr("打开 RustShare"));
+        self.quit.set_text(lang.tr("停止服务并退出"));
+        let tip = format!("RustShare {} · {}", crate::APP_VERSION, lang.tr("双击打开"));
+        let _ = self.icon.set_tooltip(Some(tip));
+    }
+}
+
+fn tray(ctx: &Context, quitting: Arc<AtomicBool>, window: NonZeroIsize) -> Option<Tray> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        PostMessageW, SW_RESTORE, ShowWindowAsync, WM_CLOSE, WM_PAINT,
+    };
     let menu = Menu::new();
     let show = MenuItem::with_id("show", "打开 RustShare", true, None);
     let quit = MenuItem::with_id("exit", "停止服务并退出", true, None);
@@ -138,13 +167,18 @@ fn tray(ctx: &Context, quitting: Arc<AtomicBool>) -> Option<TrayIcon> {
     let icon = tray_icon::Icon::from_rgba(crate::MARK.to_vec(), 64, 64).ok()?;
     let tray = TrayIconBuilder::new()
         .with_icon(icon)
-        .with_tooltip("RustShare · 双击打开")
         .with_menu_on_left_click(false)
         .with_menu(Box::new(menu))
         .build()
         .ok()?;
     let context = ctx.clone();
     let restore = move || {
+        // A hidden window may receive no redraws, so wake it before asking
+        // egui to update the viewport. The tray belongs to this root window.
+        // SAFETY: the HWND comes from eframe, and is used only by its tray events.
+        unsafe {
+            ShowWindowAsync(window.get() as _, SW_RESTORE);
+        }
         context.send_viewport_cmd(ViewportCommand::Visible(true));
         context.send_viewport_cmd(ViewportCommand::Minimized(false));
         context.send_viewport_cmd(ViewportCommand::Focus);
@@ -155,8 +189,15 @@ fn tray(ctx: &Context, quitting: Arc<AtomicBool>) -> Option<TrayIcon> {
     MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
         if event.id.0 == "exit" {
             quitting.store(true, Ordering::SeqCst);
-            ctx.send_viewport_cmd(ViewportCommand::Close);
-            ctx.request_repaint();
+            // eframe processes the close request on the next frame. Trigger
+            // that frame even while the native window is hidden.
+            // SAFETY: both messages target our root HWND and take no pointers.
+            unsafe {
+                if PostMessageW(window.get() as _, WM_CLOSE, 0, 0) == 0 {
+                    ctx.send_viewport_cmd(ViewportCommand::Close);
+                }
+                PostMessageW(window.get() as _, WM_PAINT, 0, 0);
+            }
         }
         if event.id.0 == "show" {
             res()
@@ -167,11 +208,21 @@ fn tray(ctx: &Context, quitting: Arc<AtomicBool>) -> Option<TrayIcon> {
             restore()
         }
     }));
-    Some(tray)
+    Some(Tray {
+        icon: tray,
+        show,
+        quit,
+    })
 }
 
 impl Desktop {
-    pub fn new(ctx: &Context, db: Shared, rt: tokio::runtime::Runtime) -> Self {
+    pub fn new(
+        ctx: &Context,
+        db: Shared,
+        rt: tokio::runtime::Runtime,
+        window: Option<NonZeroIsize>,
+        launch: startup::Mode,
+    ) -> Self {
         style::init(ctx);
         let logo = ctx.load_texture(
             "logo",
@@ -179,18 +230,18 @@ impl Desktop {
             TextureOptions::LINEAR,
         );
         let quitting = Arc::new(AtomicBool::new(false));
-        let tray = if cfg!(test) {
-            None
-        } else {
-            tray(ctx, quitting.clone())
-        };
+        let tray = window.and_then(|window| tray(ctx, quitting.clone(), window));
+        if let Some(tray) = &tray {
+            tray.translate(db.config.read().unwrap().language);
+        }
         let tray_enabled = tray.is_some();
         let mut app = Self {
             db,
             rt,
             server: None,
-            _tray: tray,
+            tray,
             tray_enabled,
+            start_in_tray: launch == startup::Mode::Tray,
             quitting,
             fw_state: Arc::new(AtomicU8::new(if cfg!(test) {
                 FW_ALLOWED
@@ -221,18 +272,35 @@ impl Desktop {
     fn config(&self) -> Config {
         self.db.config.read().unwrap().clone()
     }
+    fn set_language(&mut self, ctx: &Context, language: Language) {
+        let mut next = self.config();
+        if next.language == language {
+            return;
+        }
+        next.language = language;
+        if let Err(e) = self.db.save(next) {
+            self.notify(e);
+            return;
+        }
+        if let Some(tray) = &self.tray {
+            tray.translate(language);
+        }
+        ctx.send_viewport_cmd(ViewportCommand::Title(language.window_title()));
+        ctx.request_repaint();
+    }
     fn notify(&mut self, msg: impl Into<String>) {
         self.notice = Some((msg.into(), Instant::now() + Duration::from_secs(4)));
     }
     fn network(&mut self) {
         let cfg = self.config();
         self.error.clear();
-        self.dialog = Some(Dialog::Network(
-            cfg.ip,
-            cfg.port.to_string(),
-            state::addresses(),
-            cfg.close_action,
-        ));
+        self.dialog = Some(Dialog::Network {
+            ip: cfg.ip,
+            port: cfg.port.to_string(),
+            options: state::addresses(),
+            close_action: cfg.close_action,
+            startup: startup::Setting::load(),
+        });
     }
     fn hide_to_tray(&self, ctx: &Context) {
         ctx.send_viewport_cmd(ViewportCommand::Visible(false));
@@ -245,7 +313,7 @@ impl Desktop {
         let mut next = cfg.clone();
         next.close_action = action;
         if let Err(e) = self.db.save(next) {
-            self.notify(format!("保存设置失败：{e}"));
+            self.notify(cfg.language.with("保存设置失败：{}", e));
         }
     }
     fn check_firewall(&self, ctx: &Context) {
@@ -336,9 +404,10 @@ impl Desktop {
         if online {
             self.activate(&cfg)?
         }
+        let lang = cfg.language;
         if let Err(e) = self.db.save(cfg) {
             self.server = None;
-            return Err(format!("无法保存配置，已停止服务。{e}"));
+            return Err(lang.with("无法保存配置，已停止服务。{}", e));
         }
         if !online {
             self.server = None
@@ -359,7 +428,7 @@ impl Desktop {
         let name = if paths.len() == 1 {
             files::label(&paths[0])
         } else {
-            format!("{} 个共享项目", paths.len())
+            self.config().language.with("{} 个共享项目", paths.len())
         };
         self.error.clear();
         self.dialog = Some(Dialog::Edit(Form {
@@ -379,6 +448,7 @@ impl Desktop {
             max_mb: "2048".into(),
             directory: folder && mode != Mode::Inbox,
             named: folder && mode != Mode::Inbox,
+            file_alias: String::new(),
             listed: None,
             users: vec![],
         }));
@@ -395,7 +465,12 @@ impl Desktop {
             clear_password: false,
             max_mb: s.max_mb.to_string(),
             directory: s.folder && s.mode != Mode::Inbox,
-            named: s.public_name().is_some(),
+            named: s.directory_alias().is_some(),
+            file_alias: if s.folder {
+                String::new()
+            } else {
+                s.link_alias().unwrap_or_default().to_owned()
+            },
             listed: if s.listed && s.mode != Mode::Private && s.password.is_none() {
                 None
             } else {
@@ -420,7 +495,7 @@ impl Desktop {
             .iter()
             .find(|s| Some(&s.id) == f.id.as_ref())
             .cloned();
-        let paths = files::prepare(&f.paths, &self.db.dir)?;
+        let paths = files::prepare(&f.paths, &self.db.dir, cfg.language)?;
         let folder = paths.len() == 1 && paths[0].is_dir();
         if !folder && (f.directory || f.mode != Mode::Read) {
             return Err("请选择一个文件夹来接收文件。".into());
@@ -428,6 +503,12 @@ impl Desktop {
         if f.name.trim().is_empty() {
             return Err("请填写分享名称。".into());
         }
+        let id = f.id.clone().unwrap_or_else(state::token);
+        let alias = if folder {
+            (f.directory && f.named).then(|| cfg.alias_for(&id, f.name.trim()))
+        } else {
+            cfg.file_alias(&id, &f.file_alias)?
+        };
         if f.mode != Mode::Private
             && !f.password.is_empty()
             && f.password.trim().chars().count() < 4
@@ -451,7 +532,7 @@ impl Desktop {
         if expires > 0 && expires <= now() {
             return Err("原链接已过期，请重新选择有效期。".into());
         }
-        let accounts = f.accounts()?;
+        let accounts = f.accounts(cfg.language)?;
         let password = if f.mode == Mode::Private {
             None
         } else if !f.password.is_empty() {
@@ -461,11 +542,10 @@ impl Desktop {
         } else {
             old.as_ref().and_then(|s| s.password.clone())
         };
-        let id = f.id.clone().unwrap_or_else(state::token);
         let share = Share {
             id: id.clone(),
             name: f.name.trim().into(),
-            alias: (f.directory && f.named).then(|| cfg.alias_for(&id, f.name.trim())),
+            alias,
             listed: f.on_home(old.as_ref()),
             paths,
             mode: f.mode,
@@ -521,7 +601,7 @@ impl Desktop {
             self.error.clear();
             self.dialog = Some(Dialog::Link(id.map(str::to_owned), Box::new(code)));
         } else {
-            self.notify("地址过长，无法生成二维码，请缩短分享名称");
+            self.notify("地址过长，无法生成二维码，请缩短链接");
         }
     }
     fn copy(&mut self, ctx: &Context, id: Option<&str>) {
@@ -584,6 +664,9 @@ impl Desktop {
             ctx.request_repaint();
         }
         let cfg = self.config();
+        if std::mem::take(&mut self.start_in_tray) && self.tray_enabled && self.dialog.is_none() {
+            self.hide_to_tray(ctx);
+        }
         self.handle_close(ctx, &cfg);
         let fw_msg = self.fw_notice.lock().unwrap().take();
         if let Some(msg) = fw_msg {
@@ -628,7 +711,12 @@ impl Desktop {
         {
             let r = ctx.content_rect();
             let p = ctx.layer_painter(LayerId::new(Order::Tooltip, Id::new("toast")));
-            let galley = p.layout(msg.clone(), FontId::proportional(14.), W, r.width() - 100.);
+            let galley = p.layout(
+                cfg.language.tr(msg).into(),
+                FontId::proportional(14.),
+                W,
+                r.width() - 100.,
+            );
             let block = Rect::from_center_size(
                 pos2(r.center().x, r.max.y - 54.),
                 galley.size() + vec2(42., 23.),
@@ -644,7 +732,7 @@ impl Desktop {
             p.text(
                 r.center(),
                 Align2::CENTER_CENTER,
-                "松开鼠标，创建分享",
+                cfg.language.tr("松开鼠标，创建分享"),
                 FontId::proportional(24.),
                 TEAL,
             );
@@ -666,6 +754,13 @@ impl Desktop {
         let _ = std::fs::create_dir_all(&root);
         if page == "new" {
             self.create(vec![root], Mode::Inbox);
+            return;
+        }
+        if page == "file" {
+            self.create(vec![PathBuf::from(r"D:\工作资料\项目周报.pdf")], Mode::Read);
+            if let Some(Dialog::Edit(f)) = &mut self.dialog {
+                f.file_alias = "weekly".into();
+            }
             return;
         }
         if page == "permissions" {
@@ -769,18 +864,67 @@ mod tests {
         assert_eq!(http_url(addr, "/课程资料"), "http://192.168.0.100/课程资料");
     }
     #[test]
+    fn language_menu_updates_and_persists_without_changing_shares() {
+        let tmp = tempfile::tempdir().unwrap();
+        let prefs = tmp.path().join("prefs");
+        let store = state::Store::load(prefs.clone()).unwrap();
+        let ctx = Context::default();
+        let mut app = Desktop::new(
+            &ctx,
+            store,
+            tokio::runtime::Runtime::new().unwrap(),
+            None,
+            startup::Mode::Off,
+        );
+        let find = |app: &mut Desktop, caption: &str| {
+            let out = ctx.run(
+                RawInput {
+                    screen_rect: Some(area(0., 0., 1000., 680.)),
+                    ..Default::default()
+                },
+                |c| app.render(c),
+            );
+            out.shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    Shape::Text(t) if t.galley.text() == caption => {
+                        Some(t.visual_bounding_rect().center())
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("missing {caption}"))
+        };
+        find(&mut app, "分享文件");
+        for (lang, label) in [
+            (Language::En, "Share files"),
+            (Language::Ja, "ファイルを共有"),
+            (Language::Ko, "파일 공유"),
+        ] {
+            click(&mut app, &ctx, 580., 36.);
+            let choice = find(&mut app, lang.name());
+            click(&mut app, &ctx, choice.x, choice.y);
+            assert_eq!(app.config().language, lang);
+            find(&mut app, label);
+            assert!(app.server.is_none());
+            assert!(app.config().shares.is_empty());
+        }
+        drop(app);
+        let saved = state::Store::load(prefs).unwrap();
+        assert_eq!(saved.config.read().unwrap().language, Language::Ko);
+    }
+    #[test]
     fn close_action_behavior() {
-        let legacy: Config = serde_json::from_str(
-            r#"{"ip":"127.0.0.1","port":8787,"running":false,"shares":[]}"#,
-        )
-        .unwrap();
+        let legacy: Config =
+            serde_json::from_str(r#"{"ip":"127.0.0.1","port":8787,"running":false,"shares":[]}"#)
+                .unwrap();
+        assert_eq!(legacy.language, Language::Zh);
         assert_eq!(legacy.close_action, CloseAction::Ask);
 
         let tmp = tempfile::tempdir().unwrap();
         let store = state::Store::load(tmp.path().join("prefs")).unwrap();
         let ctx = Context::default();
         let rt = tokio::runtime::Runtime::new().unwrap();
-        let mut app = Desktop::new(&ctx, store.clone(), rt);
+        let mut app = Desktop::new(&ctx, store.clone(), rt, None, startup::Mode::Off);
         app.tray_enabled = true;
 
         let request_close = |app: &mut Desktop, ctx: &Context| -> Vec<ViewportCommand> {
@@ -830,6 +974,157 @@ mod tests {
         assert!(app.dialog.is_none());
     }
     #[test]
+    fn startup_options_and_tray_fallback() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = state::Store::load(tmp.path().join("prefs")).unwrap();
+        let ctx = Context::default();
+        let mut app = Desktop::new(
+            &ctx,
+            store,
+            tokio::runtime::Runtime::new().unwrap(),
+            None,
+            startup::Mode::Tray,
+        );
+        let frame = |app: &mut Desktop| {
+            let out = ctx.run(
+                RawInput {
+                    screen_rect: Some(area(0., 0., 1000., 680.)),
+                    ..Default::default()
+                },
+                |c| app.render(c),
+            );
+            out.viewport_output[&ViewportId::ROOT].commands.clone()
+        };
+        let hide = ViewportCommand::Visible(false);
+        app.start_in_tray = true;
+        assert!(!frame(&mut app).contains(&hide)); // no tray available
+        app.tray_enabled = true;
+        app.start_in_tray = true;
+        assert!(frame(&mut app).contains(&hide));
+        assert!(!frame(&mut app).contains(&hide)); // restored windows must stay open
+
+        let selected = |app: &Desktop| match &app.dialog {
+            Some(Dialog::Network { startup: Ok(s), .. }) => s.mode,
+            _ => panic!("startup field missing"),
+        };
+        click(&mut app, &ctx, 952., 36.);
+        assert_eq!(selected(&app), startup::Mode::Off);
+        app.start_in_tray = true;
+        assert!(!frame(&mut app).contains(&hide)); // do not hide a startup error dialog
+        click(&mut app, &ctx, 668., 274.);
+        click(&mut app, &ctx, 597., 397.);
+        assert_eq!(selected(&app), startup::Mode::Tray);
+        click(&mut app, &ctx, 540., 567.);
+        assert!(app.dialog.is_none());
+        click(&mut app, &ctx, 952., 36.);
+        assert_eq!(selected(&app), startup::Mode::Off);
+    }
+    #[test]
+    fn file_link_flow() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = state::Store::load(tmp.path().join("prefs")).unwrap();
+        let files = ["甲.txt", "乙.txt"].map(|name| {
+            let file = tmp.path().join(name);
+            std::fs::write(&file, name).unwrap();
+            file
+        });
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        store
+            .save(Config {
+                ip: Ipv4Addr::LOCALHOST,
+                port,
+                ..Default::default()
+            })
+            .unwrap();
+        let ctx = Context::default();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let mut app = Desktop::new(&ctx, store.clone(), rt, None, startup::Mode::Off);
+        render(&mut app, &ctx, vec![], vec![]);
+        render(&mut app, &ctx, vec![], files.to_vec());
+        click(&mut app, &ctx, 320., 317.);
+        render(&mut app, &ctx, vec![Event::Text("周报 #1".into())], vec![]);
+        click(&mut app, &ctx, 665., 572.);
+        assert!(
+            matches!(app.dialog, Some(Dialog::Link(..))),
+            "{}",
+            app.error
+        );
+        let saved: Config =
+            serde_json::from_slice(&std::fs::read(store.dir.join("shares.json")).unwrap()).unwrap();
+        let share = &saved.shares[0];
+        let link = format!("http://127.0.0.1:{port}/周报%20%231");
+        let random = format!("http://127.0.0.1:{port}/s/{}", share.id);
+        assert_eq!(app.url(Some(&share.id)), link);
+        assert_eq!(share.link_alias(), Some("周报 #1"));
+        assert!(!share.on_home());
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        app.rt.block_on(async {
+            let list = http
+                .get(format!("{link}/list"))
+                .send()
+                .await
+                .unwrap()
+                .json::<serde_json::Value>()
+                .await
+                .unwrap();
+            assert_eq!(list["name"], "2 个共享项目");
+            assert_eq!(list["entries"].as_array().unwrap().len(), 2);
+            let file = http
+                .get(format!("{link}/file"))
+                .query(&[("path", "乙.txt")])
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(file.text().await.unwrap(), "乙.txt");
+            assert_eq!(http.get(&random).send().await.unwrap().status(), 200);
+        });
+
+        // A collision must leave the existing share untouched.
+        app.create(vec![files[0].clone()], Mode::Read);
+        let Some(Dialog::Edit(mut single)) = app.dialog.take() else {
+            panic!()
+        };
+        assert!(single.file_alias.is_empty());
+        single.file_alias = "周报 #1".into();
+        assert!(app.submit(&single).unwrap_err().contains("占用"));
+        assert_eq!(app.config().shares.len(), 1);
+        single.file_alias.clear();
+        app.submit(&single).unwrap();
+        let plain = app.config().shares[0].clone();
+        assert_eq!(plain.link_path(), format!("/s/{}", plain.id));
+
+        app.edit(&plain);
+        click(&mut app, &ctx, 320., 317.);
+        render(&mut app, &ctx, vec![Event::Paste("a".repeat(129))], vec![]);
+        click(&mut app, &ctx, 665., 572.);
+        assert!(app.error.contains("128"), "{}", app.error);
+        assert!(app.config().shares[0].link_alias().is_none());
+
+        app.edit(share);
+        let Some(Dialog::Edit(mut edit)) = app.dialog.take() else {
+            panic!()
+        };
+        assert_eq!(edit.file_alias, "周报 #1");
+        edit.file_alias = "weekly".into();
+        app.submit(&edit).unwrap();
+        let renamed = format!("http://127.0.0.1:{port}/weekly");
+        assert_eq!(app.url(Some(&share.id)), renamed);
+        let status =
+            |app: &Desktop, url: &str| app.rt.block_on(http.get(url).send()).unwrap().status();
+        assert_eq!(status(&app, &link), 410);
+        assert_eq!(status(&app, &renamed), 200);
+        edit.file_alias.clear();
+        app.submit(&edit).unwrap();
+        assert_eq!(app.url(Some(&share.id)), random);
+        assert_eq!(status(&app, &renamed), 410);
+        assert_eq!(status(&app, &random), 200);
+    }
+
+    #[test]
     fn desktop_flow() {
         let tmp = tempfile::tempdir().unwrap();
         let store = state::Store::load(tmp.path().join("prefs")).unwrap();
@@ -853,8 +1148,20 @@ mod tests {
             .unwrap();
         let ctx = Context::default();
         let rt = tokio::runtime::Runtime::new().unwrap();
-        let mut app = Desktop::new(&ctx, store.clone(), rt);
-        render(&mut app, &ctx, vec![], vec![]);
+        let mut app = Desktop::new(&ctx, store.clone(), rt, None, startup::Mode::Off);
+        let check_version = |app: &mut Desktop| {
+            let input = RawInput {
+                screen_rect: Some(area(0., 0., 840., 580.)),
+                ..Default::default()
+            };
+            let frame = ctx.run(input, |c| app.render(c));
+            assert!(frame.shapes.iter().any(|s| {
+                matches!(&s.shape, Shape::Text(t)
+                    if t.galley.text() == crate::APP_VERSION
+                        && s.clip_rect.contains_rect(t.visual_bounding_rect()))
+            }));
+        };
+        check_version(&mut app);
         assert!(app.server.is_none());
         render(&mut app, &ctx, vec![], vec![dir.clone()]);
         assert!(matches!(app.dialog, Some(Dialog::Edit(_))));
@@ -885,7 +1192,8 @@ mod tests {
         assert_eq!(app.rt.block_on(get()), "from desktop");
         click(&mut app, &ctx, 690., 120.);
         assert!(app.dialog.is_none());
-        click(&mut app, &ctx, 264., 37.);
+        check_version(&mut app);
+        click(&mut app, &ctx, 318., 37.);
         assert!(matches!(app.dialog, Some(Dialog::Link(None, _))));
         assert_eq!(app.url(None), format!("http://127.0.0.1:{port}/"));
         click(&mut app, &ctx, 690., 120.);

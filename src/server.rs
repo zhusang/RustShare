@@ -28,6 +28,7 @@ use tokio_util::io::ReaderStream;
 
 type ErrMsg = (StatusCode, &'static str);
 type Api<T> = Result<T, ErrMsg>;
+const SHARE_PAGE: Html<&str> = Html(include_str!("../web/index.html"));
 const GONE: ErrMsg = (StatusCode::GONE, "分享已暂停、过期或被移除");
 const MISSING: ErrMsg = (StatusCode::NOT_FOUND, "文件不存在，或无法访问此路径");
 const DENY: ErrMsg = (StatusCode::FORBIDDEN, "此分享未开放该操作");
@@ -56,7 +57,7 @@ impl ShareRoute {
     fn matches(&self, s: &Share) -> bool {
         s.active()
             && if self.id.is_empty() {
-                s.public_name() == Some(&self.alias)
+                s.link_alias() == Some(&self.alias)
             } else {
                 s.id == self.id
             }
@@ -169,13 +170,17 @@ impl Server {
         addr: SocketAddr,
     ) -> Result<Self, String> {
         let listener = TcpListener::bind(addr).map_err(|e| {
+            let lang = store.config.read().unwrap().language;
             if e.kind() == std::io::ErrorKind::AddrInUse {
-                format!(
+                lang.with(
                     "端口 {} 已被占用，请在网络设置中更换端口，或先关闭占用它的程序。",
-                    addr.port()
+                    addr.port(),
                 )
             } else {
-                format!("无法监听 {addr}，请检查网卡或更换端口。{e}")
+                format!(
+                    "{} {e}",
+                    lang.with("无法监听 {}，请检查网卡或更换端口。", addr)
+                )
             }
         })?;
         listener.set_nonblocking(true).map_err(|e| e.to_string())?;
@@ -198,6 +203,15 @@ impl Server {
         let app = Router::new()
             .route("/", get(async || Html(include_str!("../web/home.html"))))
             .route("/catalog.json", get(catalog))
+            .route(
+                "/assets/language.js",
+                get(async || {
+                    (
+                        [(h::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+                        include_str!("../web/language.js"),
+                    )
+                }),
+            )
             .route("/reader/{file}", get(reader))
             .route("/s/{id}", get(page))
             .route("/s/{id}/", get(page))
@@ -309,7 +323,7 @@ async fn page(State(site): State<Site>, Path(route): Path<ShareRoute>) -> Respon
     } else {
         GONE.0
     };
-    (status, Html(include_str!("../web/index.html"))).into_response()
+    (status, SHARE_PAGE).into_response()
 }
 async fn reader(Path(file): Path<String>) -> Api<Response> {
     let data: &'static [u8] = match file.as_str() {
@@ -499,7 +513,21 @@ async fn download(
     Query(query): Query<Params>,
     method: axum::http::Method,
 ) -> Api<Response> {
-    let grant = site.check(&route, &headers)?;
+    let grant = match site.check(&route, &headers) {
+        // Let recipients sign in on a direct link. API and preview requests keep
+        // the plain error, and the subsequent download still needs a valid session.
+        Err(LOCKED)
+            if method == axum::http::Method::GET
+                && !query.view
+                && headers
+                    .get(h::ACCEPT)
+                    .and_then(|v| v.to_str().ok())
+                    .is_some_and(|v| v.contains("text/html")) =>
+        {
+            return Ok((LOCKED.0, SHARE_PAGE).into_response());
+        }
+        result => result?,
+    };
     let s = &grant.share;
     if grant.mode == Mode::Inbox {
         return Err(DENY);

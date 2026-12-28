@@ -21,6 +21,7 @@ h1,h2,p{margin:0;overflow-wrap:anywhere}h1{font-size:clamp(23px,4.6vw,32px);lett
 .box{background:white;border:1px solid var(--line);border-radius:19px;box-shadow:0 6px 28px rgba(24,53,78,.035);overflow:hidden}
 .box + .box{margin-top:18px}.primary{background:var(--teal);color:white;padding:11px 19px;font-weight:600;gap:7px;white-space:nowrap;min-height:44px}.primary:hover:not(:disabled){background:#07695f}a.primary:hover{background:#07695f}
 .icon{width:40px;height:40px;flex:none;color:var(--teal)}.icon:hover{background:var(--soft)}
+.icons{justify-content:flex-end}.copy-link span{display:none}
 .tiny{width:32px;height:32px}.toolbar{padding:18px 24px;gap:10px;border-bottom:1px solid var(--line);flex-wrap:wrap}
 .crumbs{overflow:auto;gap:6px;flex-wrap:wrap;flex:1;min-width:130px}.crumbs button{font-size:14px;font-weight:600;padding:4px;max-width:100%;overflow-wrap:anywhere;text-align:left}
 .crumbs span{color:#9aabbb}.crumbs button:last-child{color:var(--teal)}.tools{display:flex;gap:6px;align-items:center}
@@ -49,6 +50,8 @@ dialog .spaced{padding:12px 18px}dialog strong{overflow:hidden;text-overflow:ell
 #alert{position:fixed;bottom:28px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;border-radius:13px;padding:12px 20px;max-width:90%;width:max-content;z-index:5;font-size:14px;box-shadow:0 10px 40px #0002}
 @media(max-width:650px){header{height:70px}.brand{font-size:19px}.brand svg{width:32px;height:32px}.title{margin:12px 2px 20px}.toolbar{padding:12px 14px;gap:8px}.crumbs{flex-basis:100%}.tools{width:100%}.search{flex:1}.search input{min-width:0;width:100%;font-size:16px}.row{padding:13px 14px;gap:8px}.item{gap:11px}.tile{width:36px;height:40px}.inner{padding:20px}.title .primary{padding:10px 13px}dialog .spaced{gap:6px;padding:10px}.box{border-radius:15px}.title .sub{font-size:12px}.icons{gap:2px}}
 .identity,.actions,.account{display:flex;align-items:center;gap:10px}
+.language{display:flex;align-items:center;gap:5px;color:var(--teal);margin-left:6px;position:relative}
+.language select{font-size:14px;padding-block:8px}
 .account{color:var(--teal);font-size:14px}.account span{max-width:150px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-weight:600}
 .action,.actions button{font-size:14px;padding:9px 14px;min-height:40px;border:1px solid var(--line);background:white;border-radius:9px}
 .actions{flex-wrap:wrap;margin:0 0 18px}.actions .primary{background:var(--teal);border-color:var(--teal);min-height:40px}
@@ -58,15 +61,22 @@ dialog .spaced{padding:12px 18px}dialog strong{overflow:hidden;text-overflow:ell
 #creator{width:min(480px,94vw);padding:22px}#creator .spaced{padding:0}
 #creator label{display:block;margin-top:8px}#creator textarea{resize:vertical;min-height:130px;max-height:35vh;font:inherit}
 #creator .primary{margin-top:8px}.tablehead,.desktop{display:none}
+#linkText{font-family:inherit;resize:vertical;overflow-wrap:anywhere;max-height:35vh}
+#linkText:focus{outline:2px solid var(--teal);outline-offset:1px}
 .updir{color:var(--teal);gap:3px}.updir svg{width:16px;transform:rotate(180deg)}
 @media(min-width:761px){
 header,main,footer{width:min(1080px,92%)}
-.row,.tablehead{display:grid;grid-template-columns:minmax(0,1fr) 118px 182px 60px;align-items:center;gap:12px;padding:11px 24px}
+.row,.tablehead{display:grid;grid-template-columns:minmax(0,1fr) minmax(88px,11%) minmax(145px,17%) var(--operations,170px);align-items:center;gap:12px;padding:11px 24px}
+html:not(:lang(zh)){--operations:246px}
 .tablehead{font-size:13px;color:var(--muted);background:#f8fafb;border-bottom:1px solid var(--line);font-weight:600}
-.tablehead span:last-child{text-align:center}.row .icon{justify-self:center}.row .desktop{display:block;color:var(--muted);font-size:14px}
+.tablehead span:last-child{text-align:center}.row .desktop{display:block;color:var(--muted);font-size:14px}
+.copy-link{width:auto;padding:0 8px;gap:5px;font-size:13px}.copy-link span{display:inline}.copy-link svg{width:18px}
+.row .copy-link{margin-inline:auto}
 .item small{display:none}.tile{width:36px;height:36px}.tile svg{width:21px;height:21px}
 }
 @media(max-width:760px){
+.language{margin:0;width:36px;height:38px;justify-content:center}.language select{position:absolute;inset:0;width:100%;height:100%;opacity:0}
+.language:focus-within{outline:2px solid var(--teal);border-radius:8px}
 .identity:has(.account:not([hidden])) .pill{display:none}.account span{max-width:94px}.account,.identity{gap:6px}
 .account .action{padding:6px 9px;min-height:36px;font-size:13px}.actions{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .actions button{padding:9px 4px}.crumbs{min-width:0}
@@ -75,11 +85,14 @@ header,main,footer{width:min(1080px,92%)}
 .home small{color:var(--teal);font-size:14px;border-left:1px solid #cfdae2;padding-left:16px}
 @media(max-width:760px){.home .brand span{display:none}.home small{border:0;padding:0}.home,header{gap:8px}.account span{max-width:68px}}
 @media(max-width:355px){.account span{max-width:40px}}
+@media(max-width:440px){#save{font-size:13px;padding:8px;gap:4px}.actions button{font-size:13px;gap:4px}.search{min-width:0}}
+@media(max-width:360px){#save svg{display:none}.pill{font-size:12px;gap:3px}.account span{max-width:32px}.actions svg{display:none}}
 </style></head>
 <body>
 <header><a class="home" href="/" aria-label="返回共享首页"><span class="brand"><svg viewBox="0 0 24 24"><path d="M4 8h15l-4-4M20 16H5l4 4"/></svg><span>RustShare</span></span><small>共享首页</small></a>
 <div class="identity"><span class="pill"><i data-i="wifi"></i>局域网共享</span>
-<div class="account" id="account" hidden><span id="who"></span><button class="action" id="signin">用户登录</button><button class="action" id="logout">退出</button></div></div></header>
+<div class="account" id="account" hidden><span id="who"></span><button class="action" id="signin">用户登录</button><button class="action" id="logout">退出</button></div>
+<label class="language"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3q-8 9 0 18q8-9 0-18"/></svg><select id="language" aria-label="语言 / Language / 言語 / 언어"></select></label></div></header>
 <main>
 <section id="loading" class="empty">正在连接共享电脑…</section>
 <section id="failure" class="box inner narrow" hidden><div class="hero"><i data-i="folder"></i></div><h2>暂时无法访问</h2><p class="sub" id="why"></p><br><button id="retry" class="primary wide">重新连接</button></section>
@@ -87,7 +100,7 @@ header,main,footer{width:min(1080px,92%)}
 <div class="hero"><i data-i="lock"></i></div><h2 id="authTitle">此分享需要密码</h2><p class="sub" id="authHelp">请向分享人获取访问密码</p>
 <input id="username" class="field" autocomplete="username" placeholder="用户名" maxlength="32" hidden>
 <input id="password" class="field" type="password" autocomplete="current-password" placeholder="访问密码" required maxlength="128">
-<button class="primary" type="submit">查看分享<i data-i="arrow"></i></button><p class="error" role="alert" id="wrong"></p>
+<button class="primary" type="submit"><span id="authSubmit">查看分享</span><i data-i="arrow"></i></button><p class="error" role="alert" id="wrong"></p>
 <button id="switchAuth" type="button" hidden></button><button id="cancelAuth" type="button" hidden>返回文件列表</button></form>
 <section id="content" hidden>
 <div class="title spaced"><div><h1 id="name"></h1><p id="meta" class="sub"></p></div></div>
@@ -118,6 +131,10 @@ header,main,footer{width:min(1080px,92%)}
 </main>
 <footer>RustShare · 文件通过本地网络直接传输</footer>
 <dialog id="preview"><div class="spaced"><strong id="caption"></strong><a id="save" class="primary" download><i data-i="down"></i>下载</a><button id="close" aria-label="关闭" class="icon"><i data-i="x"></i></button></div><div id="media"></div></dialog>
+<dialog id="copyDialog" class="inner narrow" aria-labelledby="copyTitle">
+<h2 id="copyTitle">复制下载链接</h2><p class="sub">浏览器未能自动复制，请手动复制下方链接。</p>
+<textarea id="linkText" class="field" rows="5" aria-label="下载链接" readonly autofocus></textarea>
+<form method="dialog"><button class="primary wide">关闭</button></form></dialog>
 <dialog id="creator"><form id="createForm"><div class="spaced"><h2 id="createTitle"></h2>
 <button class="icon" id="closeCreate" type="button" aria-label="关闭"><i data-i="x"></i></button></div>
 <p class="sub" id="createPath"></p>
@@ -125,12 +142,14 @@ header,main,footer{width:min(1080px,92%)}
 <label id="textLabel">文本内容<textarea class="field" id="createText" rows="7" maxlength="500000"></textarea></label>
 <p class="error" id="createError"></p><button type="submit" class="primary wide" id="createSubmit">创建</button></form></dialog>
 <div id="alert" role="status" hidden></div>
+<script src="/assets/language.js"></script>
 <script>
 'use strict';
 const icons={
  folderPlus:'M3 6a2 2 0 0 1 2-2h4l3 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM12 10v7M8.5 13.5h7',
  wifi:'M2 8q10-9 20 0M5 12q7-6 14 0M8.5 16q3.5-3 7 0M12 20h.01',
  up:'M12 16V3M7 8l5-5 5 5M4 15v5h16v-5',down:'M12 3v13m-5-5 5 5 5-5M4 16v4h16v-4',
+ link:'M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7L12 5M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7L12 19',
  folder:'M2.5 6a2 2 0 0 1 2-2H9l2.5 3H20a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4.5a2 2 0 0 1-2-2zM3 10h18',
  file:'M6 2h8l5 5v15H5V2zM14 2v6h5M8 12h8M8 16h5',
  image:'M3 4h18v16H3zM3 17l6-6 5 5 3-3 4 4M15 8.5a1 1 0 1 0 2 0 1 1 0 1 0-2 0',
@@ -148,17 +167,59 @@ document.querySelectorAll('[data-i]').forEach(e=>e.replaceWith(icon(e.dataset.i)
 // Use a consistent escaped path for the per-share session cookie, even if
 // the address was typed with a trailing slash or lowercase percent escapes.
 const segment=s=>encodeURIComponent(decodeURIComponent(s)).replace(/[!'()*]/g,c=>'%'+c.charCodeAt(0).toString(16).toUpperCase());
-const base=location.pathname.replace(/\/+$/,'').split('/').map(segment).join('/');
-let state=null,dir='',timer,seq=0,busy=false,queue=[];
-function alertMsg(msg){clearTimeout(timer);$('alert').textContent=msg;$('alert').hidden=false;timer=setTimeout(()=>$('alert').hidden=true,3500)}
+// The server also serves this login page for a protected download opened in a browser.
+const fileRoute=location.pathname.match(/^(\/.+)\/file$/);
+const base=(fileRoute?.[1]||location.pathname).replace(/\/+$/,'').split('/').map(segment).join('/');
+let pendingDownload=fileRoute?new URLSearchParams(location.search).get('path'):null;
+let state=null,dir=pendingDownload?.split('/').slice(0,-1).join('/')||'',timer,seq=0,busy=false,queue=[];
+function alertMsg(msg,...values){
+ clearTimeout(timer);const note=$('alert');
+ ($('preview').open?$('preview'):document.body).append(note);
+ say(note,msg,...values);note.hidden=false;timer=setTimeout(()=>note.hidden=true,3500)
+}
 function scene(id){for(const s of ['failure','login','content','loading'])$(s).hidden=s!==id;
- if(id!=='content'){$('account').hidden=true;$('preview').close();$('creator').close()}}
+ if(id!=='content'){$('account').hidden=true;$('copyDialog').close();$('preview').close();$('creator').close()}}
 function size(n){let u=0;while(n>=1024&&u<4){n/=1024;u++}return Number(n.toFixed(1))+' '+['B','KB','MB','GB','TB'][u]}
 function date(n){const d=new Date(n*1000);const pad=x=>String(x).padStart(2,'0');return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())+' '+pad(d.getHours())+':'+pad(d.getMinutes())}
 function full(p){return dir?dir+'/'+p:p}
 function type(f){if(f.dir)return 'folder';let ext=f.name.split('.').pop().toLowerCase();for(const [key,list] of Object.entries({image:'jpg jpeg gif png webp bmp avif',audio:'mp3 wav m4a flac oga',video:'mp4 mov webm ogv',pdf:'pdf'}))if(list.split(' ').includes(ext))return key;return 'file'}
 function link(f,view=false){return base+'/file?'+new URLSearchParams({path:full(f.name),view})}
 
+async function copyDownload(url){
+ $('alert').hidden=true;
+ if(navigator.clipboard?.writeText){
+  try{await navigator.clipboard.writeText(url);return alertMsg('下载链接已复制')}catch{}
+ }
+ // LAN HTTP often has no Clipboard API. Keep the URL selected if copying is blocked.
+ const dialog=$('copyDialog'),field=$('linkText');
+ field.value=url;dialog.showModal();field.select();field.scrollTop=0;
+ try{if(!document.execCommand('copy'))return}catch{return}
+ dialog.close();alertMsg('下载链接已复制')
+}
+function copyButton(download){
+ const button=el('button','icon copy-link');
+ localAttr(button,'title','复制下载链接');
+ if(download.download)button.setAttribute('aria-label',button.title+' '+download.download);
+ else localAttr(button,'aria-label','复制下载链接');
+ const label=el('span');say(label,'复制下载链接');button.append(icon('link'),label);
+ button.onclick=()=>copyDownload(download.href);
+ return button
+}
+$('save').before(copyButton($('save')));
+
+function shareLabels(){
+ const {mode,expires,user,name,maxMb}=state;
+ $('meta').textContent=tr(({inbox:'文件收集',read:'只读',exchange:'读写'})[mode])+'  ·  '+(expires?tr('{0} 到期',date(expires)):tr('长期有效'));
+ $('who').textContent=user||tr('访客');
+ $('uploadTitle').textContent=mode==='inbox'?tr('提交文件'):tr('上传到「{0}」',dir.split('/').pop()||name);
+ $('limits').textContent=tr('支持多选，单个文件最大 {0}',size(maxMb*1048576));
+}
+document.addEventListener('rustshare-language',()=>{
+ if(state){
+   shareLabels();
+   if(state.mode!=='inbox')render();
+ }
+});
 async function load(path,historyMode=false){
  if(busy){alertMsg('请等待本次上传完成');return}
  const ticket=++seq;
@@ -168,7 +229,7 @@ async function load(path,historyMode=false){
   if(res.status===401){await promptLogin(false);return}
   if(!res.ok){
     if(path && res.status===404){alertMsg('该目录无法访问，已返回首页');return load('')}
-    $('why').textContent=await res.text();scene('failure');return
+    say($('why'),await res.text());scene('failure');return
   }
   const obj=await res.json();if(ticket!==seq)return;
   if(path!==dir){
@@ -178,58 +239,64 @@ async function load(path,historyMode=false){
   state=obj;dir=path;scene('content');
   const inbox=obj.mode==='inbox',upload=obj.mode==='exchange';
   $('name').textContent=obj.name;document.title=obj.name+' · RustShare';
-  $('meta').textContent=({inbox:'文件收集',read:'只读',exchange:'读写'})[obj.mode]+'  ·  '+(obj.expires?date(obj.expires)+' 到期':'长期有效');
+  shareLabels();
   $('account').hidden=!obj.accounts&&!obj.authenticated;
-  $('who').textContent=obj.user||'访客';$('signin').hidden=!obj.accounts||!!obj.user;$('logout').hidden=!obj.authenticated;
+  $('signin').hidden=!obj.accounts||!!obj.user;$('logout').hidden=!obj.authenticated;
   $('content').classList.toggle('narrow',inbox);
   $('actions').hidden=!upload;$('person').hidden=!inbox;$('browser').hidden=inbox;
   $('uploadDir').hidden=!('webkitdirectory' in $('directory'));
   $('closeUpload').hidden=inbox;$('uploader').hidden=!inbox;
-  $('uploadTitle').textContent=inbox?'提交文件':'上传到「'+(dir.split('/').pop()||obj.name)+'」';
-  $('limits').textContent='支持多选，单个文件最大 '+size(obj.maxMb*1048576);
   if(!inbox) render();
- }catch(e){if(ticket!==seq)return;$('why').textContent='请检查两台设备是否在同一网络，并确认电脑上的共享服务正在运行。';scene('failure')}
+  if(pendingDownload){
+    const file=obj.entries.find(f=>!f.dir&&full(f.name)===pendingDownload);
+    pendingDownload=null;history.replaceState({path},'',base);
+    if(file)location.assign(link(file));else alertMsg('文件不存在或已移动')
+  }
+ }catch(e){if(ticket!==seq)return;say($('why'),'请检查两台设备是否在同一网络，并确认电脑上的共享服务正在运行。');scene('failure')}
 }
 function render(){
  const nav=$('crumbs');nav.replaceChildren();
  const parts=dir?dir.split('/'):[];
- if(dir){const up=el('button','updir','返回上一级');up.prepend(icon('right'));up.onclick=()=>load(parts.slice(0,-1).join('/'),true);nav.append(up)}
- ['全部文件',...parts].forEach((part,i)=>{
+ if(dir){const up=el('button','updir',tr('返回上一级'));up.prepend(icon('right'));up.onclick=()=>load(parts.slice(0,-1).join('/'),true);nav.append(up)}
+ [tr('全部文件'),...parts].forEach((part,i)=>{
    if(i)nav.append(el('span','','/'));
    const b=el('button','',part);b.onclick=()=>load(parts.slice(0,i).join('/'),true);nav.append(b)
  });
  const list=$('entries'),q=$('search').value.trim().toLowerCase(),by=$('sort').value;
- const items=state.entries.filter(f=>f.name.toLowerCase().includes(q)).sort((a,b)=>b.dir-a.dir||(by!=='name'&&b[by]-a[by])||a.name.localeCompare(b.name,'zh-CN',{numeric:true}));
+ const byName=new Intl.Collator(language(),{numeric:true});
+ const items=state.entries.filter(f=>f.name.toLowerCase().includes(q)).sort((a,b)=>b.dir-a.dir||(by!=='name'&&b[by]-a[by])||byName.compare(a.name,b.name));
  const nodes=document.createDocumentFragment();
  for(const f of items){
   const row=el('div','row'),t=type(f);
   const b=el('button','item'),tile=el('div','tile '+t),info=el('span','',f.name);
-  tile.append(icon(t));info.append(el('small','',(f.dir?'文件夹':size(f.size))+(f.mtime?'  ·  '+date(f.mtime):'')));b.append(tile,info);
-  const a=el(f.dir?'button':'a','icon');
+  tile.append(icon(t));info.append(el('small','',(f.dir?tr('文件夹'):size(f.size))+(f.mtime?'  ·  '+date(f.mtime):'')));b.append(tile,info);
+  const actions=el('div','icons'),a=el(f.dir?'button':'a','icon');
   if(f.dir){a.append(icon('right'));a.onclick=b.onclick=()=>load(full(f.name),true)}
   else{
     a.href=link(f);a.download=f.name;a.append(icon('down'));
+    actions.append(copyButton(a));
     b.onclick=()=>{if(t==='file'){a.click()}else showMedia(f,t)};
-    b.title=t==='file'?'下载':'预览';
+    b.title=tr(t==='file'?'下载':'预览');
   }
-  a.title=f.dir?'打开':'下载';a.setAttribute('aria-label',a.title+' '+f.name);
-  row.append(b,el('span','desktop',f.dir?'—':size(f.size)),el('span','desktop',f.mtime?date(f.mtime):'—'),a);nodes.append(row)
+  a.title=tr(f.dir?'打开':'下载');a.setAttribute('aria-label',a.title+' '+f.name);
+  actions.append(a);
+  row.append(b,el('span','desktop',f.dir?'—':size(f.size)),el('span','desktop',f.mtime?date(f.mtime):'—'),actions);nodes.append(row)
  }
- if(!items.length)nodes.append(el('div','empty',q?'没有匹配的文件':'这个目录暂时没有文件'));
+ if(!items.length)nodes.append(el('div','empty',tr(q?'没有匹配的文件':'这个目录暂时没有文件')));
  list.replaceChildren(nodes)
 }
 let pdfTask,drawTask;
 async function pdfView(url){
  const wrap=el('div','pdfview'),sheet=el('div','sheet'),nav=el('div','navigation');
- wrap.append(sheet,nav);sheet.append(el('p','','正在读取 PDF…'));$('media').replaceChildren(wrap);
- const fail=()=>{if(wrap.isConnected)wrap.replaceChildren(el('p','','此 PDF 无法预览，请下载后查看。'))};
+ wrap.append(sheet,nav);sheet.append(el('p','',tr('正在读取 PDF…')));$('media').replaceChildren(wrap);
+ const fail=()=>{if(wrap.isConnected)wrap.replaceChildren(el('p','',tr('此 PDF 无法预览，请下载后查看。')))};
  try {
    const pdf=await import('/reader/pdf.mjs');if(!wrap.isConnected)return;
    pdf.GlobalWorkerOptions.workerSrc='/reader/worker.mjs';
    pdfTask=pdf.getDocument({url,useSystemFonts:true,useWasm:false,isEvalSupported:false});
    const doc=await pdfTask.promise;
    let page=1,zoom=1,turn=0;
-   const prev=el('button','','上一页'),next=el('button','','下一页'),count=el('span'),less=el('button','','−'),more=el('button','','＋');
+   const prev=el('button','',tr('上一页')),next=el('button','',tr('下一页')),count=el('span'),less=el('button','','−'),more=el('button','','＋');
    nav.append(prev,count,next,less,more);
    async function draw(){
      const stamp=++turn;
@@ -257,10 +324,13 @@ function showMedia(f,t){
  if(t==='pdf'){pdfView(link(f,true));return}
  const m=el(({image:'img',video:'video',audio:'audio'})[t]);
  if(t==='audio'||t==='video'){m.controls=true;m.playsInline=true;m.preload='metadata'}
- m.onerror=()=>{$('media').replaceChildren(el('p','','当前浏览器无法预览，请下载后查看。'))};
+ m.onerror=()=>{$('media').replaceChildren(el('p','',tr('当前浏览器无法预览，请下载后查看。')))};
  m.src=link(f,true);m.title=f.name;$('media').replaceChildren(m)
 }
-$('preview').onclose=()=>{$('media').replaceChildren();drawTask?.cancel();pdfTask?.destroy();pdfTask=drawTask=null};
+$('preview').onclose=()=>{
+ if($('preview').contains($('alert')))$('alert').hidden=true;
+ $('media').replaceChildren();drawTask?.cancel();pdfTask?.destroy();pdfTask=drawTask=null
+};
 $('close').onclick=()=>$('preview').close();
 function clearQueue(){
  queue=[];$('jobs').replaceChildren();$('uploadError').textContent='';$('owner').value='';$('files').value='';$('directory').value='';updateSend()
@@ -271,7 +341,7 @@ async function signout(){
   const r=await fetch(base+'/logout',{method:'POST',headers:{'X-RustShare':'1'}});
   if(!r.ok)throw Error(await r.text());
   clearQueue();state=null;dir='';$('search').value='';$('entries').replaceChildren();$('name').textContent='';
-  document.title='RustShare · 局域网共享';scene('loading');await load('')
+  say(document.querySelector('title'),'RustShare · 局域网共享');scene('loading');await load('')
  }catch(e){alertMsg('退出失败，请检查网络并重试')}
 }
 async function promptLogin(explicit){
@@ -281,22 +351,27 @@ async function promptLogin(explicit){
   const res=await fetch(base+'/signin');if(!res.ok)throw Error(await res.text());
   const opts=await res.json();if(ticket!==seq)return;
   if(!explicit&&opts.guest&&!opts.locked){await signout();return}
-  if(!explicit){state=null;clearQueue();$('entries').replaceChildren();$('name').textContent='';document.title='RustShare · 登录'}
+  if(!explicit){state=null;clearQueue();$('entries').replaceChildren();$('name').textContent='';say(document.querySelector('title'),'RustShare · 登录')}
   scene('login');
+  say($('authSubmit'),pendingDownload?'验证并下载':'查看分享');
   function mode(named){
    $('username').hidden=!named;$('username').required=named;
-   $('authTitle').textContent=named?'用户登录':'访客访问';
-   $('authHelp').textContent=named?'输入分享人为此目录设置的用户名和密码':'请输入分享人提供的访问密码';
-   $('password').placeholder=named?'登录密码':'访客密码';
+   say($('authTitle'),named?'用户登录':'访客访问');
+   say($('authHelp'),named?'输入分享人为此目录设置的用户名和密码':'请输入分享人提供的访问密码');
+   if(pendingDownload){
+     const hint=el('span');say(hint,'验证后将下载「{0}」',pendingDownload.split('/').pop());
+     $('authHelp').append(el('br'),hint)
+   }
+   localAttr($('password'),'placeholder',named?'登录密码':'访客密码');
    $('switchAuth').hidden=!(opts.accounts&&opts.guest&&opts.locked);
-   $('switchAuth').textContent=named?'使用访客密码':'使用账号登录';
+   say($('switchAuth'),named?'使用访客密码':'使用账号登录');
    $('switchAuth').onclick=()=>mode(!named);
    $('cancelAuth').hidden=!explicit;
    $('password').value='';$('wrong').textContent='';$('username').value='';
    (named?$('username'):$('password')).focus()
   }
   mode(explicit||!opts.guest);
- }catch(e){$('why').textContent=e.message;scene('failure')}
+ }catch(e){say($('why'),e.message);scene('failure')}
 }
 $('signin').onclick=()=>promptLogin(true);
 $('logout').onclick=signout;
@@ -304,20 +379,20 @@ $('cancelAuth').onclick=()=>load(dir);
 $('login').onsubmit=async e=>{
  e.preventDefault();const btn=e.currentTarget.querySelector('button[type="submit"]');btn.disabled=true;
  const user=$('username').hidden?'':$('username').value.trim();
- if(!$('username').hidden&&!user){$('wrong').textContent='请输入用户名';btn.disabled=false;return}
+ if(!$('username').hidden&&!user){say($('wrong'),'请输入用户名');btn.disabled=false;return}
  try{
   const r=await fetch(base+'/access',{method:'POST',headers:{'Content-Type':'application/json','X-RustShare':'1'},body:JSON.stringify({user,password:$('password').value})});
-  if(!r.ok){$('wrong').textContent=await r.text();return}
+  if(!r.ok){say($('wrong'),await r.text());return}
   $('password').value='';$('wrong').textContent='';clearQueue();await load(dir);
- }catch(e){$('wrong').textContent='连接失败，请检查网络'}finally{btn.disabled=false}
+ }catch(e){say($('wrong'),'连接失败，请检查网络')}finally{btn.disabled=false}
 };
 let creatingText=false;
 function createItem(asText){
  if(busy||state?.mode!=='exchange')return;
  creatingText=asText;$('createError').textContent='';$('createName').value='';$('createText').value='';
- $('textLabel').hidden=!asText;$('createTitle').textContent=asText?'新建文本':'新建目录';
- $('createPath').textContent='保存到 '+state.name+(dir?' / '+dir:'');
- $('nameLabel').textContent=asText?'文件名':'目录名称';$('createName').placeholder=asText?'例如 会议记录.txt':'请输入目录名称';
+ $('textLabel').hidden=!asText;say($('createTitle'),asText?'新建文本':'新建目录');
+ say($('createPath'),'保存到 {0}',state.name+(dir?' / '+dir:''));
+ say($('nameLabel'),asText?'文件名':'目录名称');localAttr($('createName'),'placeholder',asText?'例如 会议记录.txt':'请输入目录名称');
  $('creator').showModal();$('createName').focus();
 }
 $('newText').onclick=()=>createItem(true);$('newFolder').onclick=()=>createItem(false);
@@ -325,7 +400,7 @@ $('closeCreate').onclick=()=>$('creator').close();
 $('createForm').onsubmit=async e=>{
  e.preventDefault();if(busy)return;
  let name=$('createName').value.trim();
- if(!name){$('createError').textContent='请输入名称';return}
+ if(!name){say($('createError'),'请输入名称');return}
  if(creatingText&&!name.toLowerCase().endsWith('.txt'))name+='.txt';
  busy=true;$('createSubmit').disabled=true;
  try{
@@ -334,8 +409,8 @@ $('createForm').onsubmit=async e=>{
   });
   if(!r.ok)throw Error(await r.text());
   const saved=creatingText?(await r.json()).saved:name;
-  $('creator').close();busy=false;$('search').value='';await load(dir);alertMsg('已创建 '+saved);
- }catch(e){$('createError').textContent=e.message}finally{busy=false;$('createSubmit').disabled=false}
+  $('creator').close();busy=false;$('search').value='';await load(dir);alertMsg('已创建 {0}',saved);
+ }catch(e){say($('createError'),e.message)}finally{busy=false;$('createSubmit').disabled=false}
 };
 $('uploadDir').onclick=()=>$('directory').click();
 $('directory').onchange=()=>{
@@ -343,7 +418,7 @@ $('directory').onchange=()=>{
  $('uploader').hidden=false;pick($('directory').files);$('directory').value='';
 };
 $('refresh').onclick=()=>load(dir);$('search').oninput=render;$('sort').onchange=render;
-$('retry').onclick=()=>load('');
+$('retry').onclick=()=>load(dir);
 $('toggle').onclick=()=>{$('uploader').hidden=!$('uploader').hidden};
 $('closeUpload').onclick=()=>{$('uploader').hidden=true};
 $('picker').onclick=()=>$('files').click();
@@ -354,42 +429,42 @@ function pick(files){
  for(const file of files){
    const row=el('div','job'),bar=el('progress'),head=el('div','spaced'),label=el('span','',file.webkitRelativePath||file.name),msg=el('span','result',size(file.size));
    head.append(label,msg);bar.value=0;bar.max=1;row.append(head,bar);$('jobs').append(row);
-   if(file.size>state.maxMb*1048576){msg.textContent='超过上限';msg.classList.add('bad');continue}
+   if(file.size>state.maxMb*1048576){say(msg,'超过上限');msg.classList.add('bad');continue}
    queue.push({file,bar,msg,label})
  }
  updateSend()
 }
 function updateSend(){
- $('send').disabled=busy||!queue.length;$('send').textContent=busy?'正在上传…':queue.length?'上传 '+queue.length+' 个文件':'开始上传';
+ $('send').disabled=busy||!queue.length;say($('send'),busy?'正在上传…':queue.length?'上传 {0} 个文件':'开始上传',queue.length);
  $('picker').disabled=busy;$('owner').disabled=busy;$('toggle').disabled=busy;$('closeUpload').disabled=busy;
  for(const id of ['newText','newFolder','uploadDir','signin','logout'])$(id).disabled=busy;
 }
 function upload(job,owner){return new Promise(resolve=>{
  const {file,msg,bar,label}=job;
- msg.classList.remove('bad');msg.textContent='上传中';const xhr=new XMLHttpRequest();
+ msg.classList.remove('bad');say(msg,'上传中');const xhr=new XMLHttpRequest();
  const subdir=state.mode==='exchange'?(file.webkitRelativePath||'').split('/').slice(0,-1).join('/'):'';
  xhr.open('PUT',base+'/upload?'+new URLSearchParams({owner,path:dir,name:file.name,subdir}));
  xhr.setRequestHeader('X-RustShare','1');
  xhr.upload.onprogress=e=>{if(e.lengthComputable&&e.total){bar.value=e.loaded/e.total;msg.textContent=Math.floor(bar.value*100)+'%'}};
  xhr.onloadend=()=>{
   if(xhr.status===200){
-    bar.value=1;label.textContent=(subdir?subdir+'/':'')+JSON.parse(xhr.responseText).saved;msg.textContent='已保存';resolve(true)
+    bar.value=1;label.textContent=(subdir?subdir+'/':'')+JSON.parse(xhr.responseText).saved;say(msg,'已保存');resolve(true)
   }else{
-    msg.textContent='未上传';msg.classList.add('bad');$('uploadError').textContent=xhr.responseText||'连接中断，请检查网络后重试';resolve(false)
+    say(msg,'未上传');msg.classList.add('bad');say($('uploadError'),xhr.responseText||'连接中断，请检查网络后重试');resolve(false)
   }
  };xhr.send(file)
 })}
 $('send').onclick=async()=>{
  if(busy||!queue.length)return;
  const owner=$('owner').value.trim();$('uploadError').textContent='';
- if(state.mode==='inbox'&&!owner){$('uploadError').textContent='请先填写提交人';$('owner').focus();return}
+ if(state.mode==='inbox'&&!owner){say($('uploadError'),'请先填写提交人');$('owner').focus();return}
  busy=true;updateSend();const failed=[];
  for(const job of queue){if(!await upload(job,owner))failed.push(job)}
  busy=false;queue=failed;updateSend();
  if(!failed.length){
   alertMsg('上传完成，文件已保存到共享电脑');
   if(state.mode==='exchange'){await load(dir);$('uploader').hidden=false}
- }else $('send').textContent='重试 '+failed.length+' 个文件'
+ }else say($('send'),'重试 {0} 个文件',failed.length)
 };
 window.ondragover=e=>{e.preventDefault();if(state&&state.mode!=='read'&&!busy){$('uploader').hidden=false;$('uploader').classList.add('drag')}};
 window.ondragleave=()=>$('uploader').classList.remove('drag');
@@ -399,7 +474,7 @@ window.onpopstate=e=>load(e.state?.path||'');
 // Refresh a directory in place without closing dialogs or resetting the search box.
 let syncing=false;
 async function syncDirectory(){
- if(syncing||busy||!state||state.mode==='inbox'||document.hidden||$('content').hidden||!$('uploader').hidden||$('preview').open||$('creator').open)return;
+ if(syncing||busy||!state||state.mode==='inbox'||document.hidden||$('content').hidden||!$('uploader').hidden||document.querySelector('dialog[open]'))return;
  const current=seq;syncing=true;
  try{
   const res=await fetch(base+'/list?'+new URLSearchParams({path:dir}),{headers:{'X-RustShare-Refresh':'1'}});
@@ -413,7 +488,7 @@ async function syncDirectory(){
 }
 setInterval(syncDirectory,12000);
 document.addEventListener('visibilitychange',syncDirectory);
-load('');
+load(dir);
 </script>
 </body>
 </html>

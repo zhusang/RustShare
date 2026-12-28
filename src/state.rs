@@ -132,20 +132,21 @@ pub struct Share {
     pub enabled: bool,
 }
 impl Share {
-    pub fn public_name(&self) -> Option<&str> {
-        self.alias
-            .as_deref()
-            .filter(|_| self.folder && self.mode != Mode::Inbox)
+    pub fn link_alias(&self) -> Option<&str> {
+        self.alias.as_deref().filter(|_| self.mode != Mode::Inbox)
+    }
+    pub fn directory_alias(&self) -> Option<&str> {
+        self.link_alias().filter(|_| self.folder)
     }
     pub fn display_name(&self) -> &str {
-        self.public_name().unwrap_or(&self.name)
+        self.directory_alias().unwrap_or(&self.name)
     }
     pub fn on_home(&self) -> bool {
-        self.listed && self.active() && self.public_name().is_some()
+        self.listed && self.active() && self.directory_alias().is_some()
     }
     pub fn link_path(&self) -> String {
-        match self.public_name() {
-            Some(alias) => format!("/{}", readable_segment(alias)),
+        match self.link_alias() {
+            Some(alias) => alias_path(alias),
             None => format!("/s/{}", self.id),
         }
     }
@@ -218,6 +219,8 @@ impl CloseAction {
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Config {
+    #[serde(default)]
+    pub language: crate::language::Language,
     pub ip: Ipv4Addr,
     pub port: u16,
     pub running: bool,
@@ -228,9 +231,9 @@ pub struct Config {
 
 // Leave Chinese characters readable when copying a URL. Escape ASCII delimiters
 // even in names like "A #1" and "100%". A name always occupies one path segment.
-fn readable_segment(name: &str) -> String {
+pub fn alias_path(name: &str) -> String {
     use std::fmt::Write;
-    let mut out = String::new();
+    let mut out = String::from("/");
     for c in name.chars() {
         if c.is_ascii() && !c.is_ascii_alphanumeric() && !"-._~".contains(c) {
             write!(out, "%{:02X}", c as u8).unwrap();
@@ -241,10 +244,47 @@ fn readable_segment(name: &str) -> String {
     out
 }
 
+const RESERVED_ALIASES: [&str; 4] = ["s", "reader", "catalog.json", "favicon.ico"];
+
 impl Config {
+    // Include paused and expired shares so resuming one cannot take over a link.
+    fn other_aliases(&self, id: &str) -> impl Iterator<Item = String> {
+        self.shares
+            .iter()
+            .filter(move |s| s.id != id)
+            .filter_map(Share::link_alias)
+            .map(str::to_lowercase)
+    }
+
+    // An explicitly chosen address must never be silently renamed.
+    pub fn file_alias(&self, id: &str, input: &str) -> Result<Option<String>, &'static str> {
+        let input = input.trim();
+        if input.is_empty() {
+            return Ok(None);
+        }
+        let alias = input.strip_prefix('/').unwrap_or(input).trim();
+        if matches!(alias, "" | "." | "..")
+            || alias.contains(['/', '\\'])
+            || alias.chars().any(char::is_control)
+        {
+            return Err("只填链接的最后一段，例如 baobiao。");
+        }
+        if alias.chars().count() > 128 {
+            return Err("自定义链接最多 128 个字符。");
+        }
+        let key = alias.to_lowercase();
+        if RESERVED_ALIASES.contains(&key.as_str()) {
+            return Err("这是系统保留的地址，请换一个。");
+        }
+        if self.other_aliases(id).any(|other| other == key) {
+            return Err("此链接已被其他分享占用，请换一个。");
+        }
+        Ok(Some(alias.to_owned()))
+    }
+
     pub fn alias_for(&self, id: &str, name: &str) -> String {
         if let Some(old) = self.shares.iter().find(|s| s.id == id && s.name == name)
-            && let Some(alias) = old.public_name()
+            && let Some(alias) = old.directory_alias()
         {
             return alias.to_owned();
         }
@@ -263,16 +303,8 @@ impl Config {
         if matches!(base.as_str(), "" | "." | "..") {
             base = "共享目录".into();
         }
-        // Include paused and expired shares so that resuming one never takes
-        // over another directory's address.
-        let mut used: HashSet<_> = self
-            .shares
-            .iter()
-            .filter(|s| s.id != id)
-            .filter_map(Share::public_name)
-            .map(str::to_lowercase)
-            .collect();
-        used.extend(["s", "reader", "catalog.json", "favicon.ico"].map(String::from));
+        let mut used: HashSet<_> = self.other_aliases(id).collect();
+        used.extend(RESERVED_ALIASES.map(String::from));
         let mut candidate = base.clone();
         let mut n = 2;
         while used.contains(&candidate.to_lowercase()) {
@@ -285,6 +317,7 @@ impl Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            language: Default::default(),
             ip: addresses()[0],
             port: 8787,
             running: false,
