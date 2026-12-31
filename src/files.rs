@@ -151,6 +151,17 @@ fn describe(p: &Path) -> Option<Item> {
     })
 }
 
+// Archives consume the same filtered entries as the browser, one at a time.
+pub fn directory(s: &Share, rel: &str) -> Option<(Item, impl Iterator<Item = Item>)> {
+    let path = resolve(s, rel)?;
+    let folder = describe(&path)?;
+    let entries = fs::read_dir(path)
+        .ok()?
+        .flatten()
+        .filter_map(|e| describe(&e.path()));
+    Some((folder, entries))
+}
+
 pub fn list(s: &Share, rel: &str) -> Option<Vec<Item>> {
     if !s.folder && rel.is_empty() {
         let items: Vec<_> = s
@@ -161,14 +172,7 @@ pub fn list(s: &Share, rel: &str) -> Option<Vec<Item>> {
             .collect();
         return (!items.is_empty()).then_some(items);
     }
-    let p = resolve(s, rel)?;
-    Some(
-        fs::read_dir(p)
-            .ok()?
-            .flatten()
-            .filter_map(|e| describe(&e.path()))
-            .collect(),
-    )
+    Some(directory(s, rel)?.1.collect())
 }
 
 pub fn inbox_dir(s: &Share, owner: &str) -> Option<PathBuf> {

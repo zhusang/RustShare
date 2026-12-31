@@ -371,6 +371,7 @@ pub struct Store {
     pub log: Mutex<History>,
     pub access: Mutex<Access>,
     pub uploads: tokio::sync::Semaphore,
+    pub archives: Arc<tokio::sync::Semaphore>,
     pub logins: Arc<tokio::sync::Semaphore>,
     _lock: fs::File,
 }
@@ -405,6 +406,7 @@ impl Store {
             log: Mutex::default(),
             access: Mutex::default(),
             uploads: tokio::sync::Semaphore::new(8),
+            archives: Arc::new(tokio::sync::Semaphore::new(2)),
             logins: Arc::new(tokio::sync::Semaphore::new(2)),
             _lock: lock,
         }))

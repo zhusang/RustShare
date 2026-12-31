@@ -27,6 +27,7 @@ percent-encoding = "2"
 mime_guess = "2"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 dunce = "1"
+zip = { version = "9.10", default-features = false, features = ["deflate-flate2-zlib-rs", "chrono"] }
 
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 tray-icon = { version = "0.21", default-features = false }

@@ -176,8 +176,12 @@ fn local_server_flow() {
         assert_eq!(fs::read_to_string(inbox.join("Lin/file.txt")).unwrap(),"private");
         assert_eq!(get(&dropbox,"/list").send().await.unwrap().json::<Value>().await.unwrap()["entries"],json!([]));
         assert_eq!(get(&dropbox,"/file?path=Lin/file.txt").send().await.unwrap().status(),403);
+        assert_eq!(get(&dropbox,"/archive").send().await.unwrap().status(),403);
+        assert_eq!(get(&dropbox,"/archive?path=Lin").send().await.unwrap().status(),403);
+        assert_eq!(get(&gone,"/archive").send().await.unwrap().status(),410);
         assert_eq!(get(&dropbox,"/list?path=Lin").send().await.unwrap().status(),403);
         assert_eq!(get(&locked,"/list").send().await.unwrap().status(),401);
+        assert_eq!(get(&locked,"/archive").send().await.unwrap().status(),401);
         let video = format!("http://{}/video", server.addr);
         let download = || client.get(format!("{video}/file")).query(&[("path","你好 a.mp4")]);
         assert_eq!(download().send().await.unwrap().status(), 401);
@@ -216,6 +220,163 @@ fn local_server_flow() {
             .len(),
         5
     );
+}
+
+#[test]
+fn folder_archives_preserve_only_visible_entries() {
+    use std::io::{Cursor, Read};
+    use zip::ZipArchive;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("host-only");
+    let dir = root.join("课件 #1+%");
+    fs::create_dir_all(dir.join("空目录")).unwrap();
+    fs::create_dir_all(dir.join(".hidden")).unwrap();
+    fs::write(dir.join(".hidden/secret.txt"), "private").unwrap();
+    fs::write(dir.join(".tmp"), "unfinished").unwrap();
+    fs::write(dir.join("空.txt"), []).unwrap();
+    let mut content = vec![0; 512 * 1024];
+    rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut content);
+    fs::write(dir.join("笔记.bin"), &content).unwrap();
+    let single = root.join("outside.txt");
+    fs::write(&single, "root").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&single, dir.join("link")).unwrap();
+
+    let mut share_dir = share(&root, Mode::Read);
+    share_dir.alias = Some("公共资料".into());
+    let one = share(&single, Mode::Read);
+    let db = Store::load(tmp.path().join("config")).unwrap();
+    db.save(Config {
+        shares: vec![share_dir.clone(), one.clone()],
+        running: true,
+        ..Default::default()
+    })
+    .unwrap();
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = Server::start(&rt, db.clone(), (Ipv4Addr::LOCALHOST, 0).into()).unwrap();
+    let origin = format!("http://{}", server.addr);
+    rt.block_on(async {
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let url = format!("{origin}/公共资料/archive");
+        let archive = |path: &str| client.get(&url).query(&[("path", path)]).send();
+        for path in [
+            "../config",
+            "/课件",
+            "课件 #1+%/.hidden",
+            "outside.txt",
+            "missing",
+        ] {
+            assert_eq!(archive(path).await.unwrap().status(), 404, "{path}");
+        }
+        let single_url = format!("{origin}/s/{}", one.id);
+        let list = client
+            .get(format!("{single_url}/list"))
+            .send()
+            .await
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap();
+        assert_eq!(list["canArchive"], false);
+        assert_eq!(
+            client
+                .get(format!("{single_url}/archive"))
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            404
+        );
+        let head = client.head(&url).send().await.unwrap();
+        assert_eq!(head.status(), 200);
+        assert_eq!(head.headers()[h::CONTENT_TYPE], "application/zip");
+        assert!(head.bytes().await.unwrap().is_empty());
+        let root = archive("").await.unwrap();
+        assert_eq!(root.status(), 200);
+        assert_eq!(root.headers()[h::CACHE_CONTROL], "private, no-store");
+        let disposition = root.headers()[h::CONTENT_DISPOSITION].to_str().unwrap();
+        assert_eq!(
+            percent_encoding::percent_decode_str(disposition)
+                .decode_utf8()
+                .unwrap(),
+            "attachment; filename*=UTF-8''公共资料.zip"
+        );
+        let zip = ZipArchive::new(Cursor::new(root.bytes().await.unwrap())).unwrap();
+        assert_eq!(zip.len(), 6);
+        assert!(
+            zip.file_names()
+                .all(|name| name.unwrap().starts_with("公共资料/"))
+        );
+        assert!(
+            zip.file_names()
+                .any(|name| name.unwrap() == "公共资料/课件 #1+%/空目录/")
+        );
+
+        let sub = archive("课件 #1+%").await.unwrap();
+        let mut zip = ZipArchive::new(Cursor::new(sub.bytes().await.unwrap())).unwrap();
+        assert_eq!(zip.len(), 4);
+        assert!(zip.by_name("课件 #1+%/").unwrap().is_dir());
+        assert!(zip.by_name("课件 #1+%/空目录/").unwrap().is_dir());
+        assert_eq!(zip.by_name("课件 #1+%/空.txt").unwrap().size(), 0);
+        let mut data = Vec::new();
+        zip.by_name("课件 #1+%/笔记.bin")
+            .unwrap()
+            .read_to_end(&mut data)
+            .unwrap();
+        assert_eq!(data, content);
+        let log = db.log.lock().unwrap();
+        assert_eq!(log.counts[&share_dir.id][0], 2);
+        assert_eq!(log.events[0].file, "课件 #1+%.zip");
+    });
+}
+
+#[tokio::test]
+async fn archive_respects_revocation_and_releases_slots_on_disconnect() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("public");
+    fs::create_dir(&root).unwrap();
+    // Keep both producers busy until their bounded output queues are consumed.
+    let mut bytes = vec![0; 1024 * 1024];
+    rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut bytes);
+    fs::write(root.join("large.bin"), bytes).unwrap();
+    let share = share(&root, Mode::Read);
+    let site = Site {
+        store: Store::load(tmp.path().join("config")).unwrap(),
+        online: Arc::new(AtomicBool::new(true)),
+    };
+    site.store
+        .config
+        .write()
+        .unwrap()
+        .shares
+        .push(share.clone());
+    let request = || {
+        archive::download(
+            State(site.clone()),
+            Path(ShareRoute {
+                id: share.id.clone(),
+                alias: String::new(),
+            }),
+            ConnectInfo((Ipv4Addr::LOCALHOST, 0).into()),
+            HeaderMap::new(),
+            Query(Params::default()),
+            axum::http::Method::GET,
+        )
+    };
+    let mut first = request().await.unwrap().into_body().into_data_stream();
+    let second = request().await.unwrap();
+    assert_eq!(request().await.unwrap_err(), BUSY);
+    assert!(first.next().await.unwrap().unwrap().starts_with(b"PK"));
+    site.store.config.write().unwrap().shares[0].enabled = false;
+    assert!(first.next().await.unwrap().is_err());
+    drop(first);
+    drop(second);
+    let _released =
+        tokio::time::timeout(Duration::from_secs(5), site.store.archives.acquire_many(2))
+            .await
+            .unwrap()
+            .unwrap();
 }
 
 #[test]
@@ -376,7 +537,7 @@ fn homepage_visibility_and_authorization() {
         let original = format!("/s/{}/list", visible.id);
         assert_eq!(get(&original).await.unwrap().status(), 200);
         for base in [locked.link_path(), format!("/s/{}", locked.id)] {
-            for op in ["list", "file?path=inside.txt"] {
+            for op in ["list", "file?path=inside.txt", "archive"] {
                 assert_eq!(get(&format!("{base}/{op}")).await.unwrap().status(), 401);
             }
         }
@@ -592,7 +753,12 @@ fn per_directory_roles_and_revocation() {
             fs::read_to_string(root.join("copy.txt")).unwrap(),
             "payload"
         );
-        for path in ["list", "file?path=a.txt", "file?path=a.txt&view=true"] {
+        for path in [
+            "list",
+            "file?path=a.txt",
+            "file?path=a.txt&view=true",
+            "archive",
+        ] {
             let r = client
                 .get(format!("{protected}/{path}"))
                 .header(h::COOKIE, &writer)

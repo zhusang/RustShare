@@ -21,10 +21,12 @@ h1,h2,p{margin:0;overflow-wrap:anywhere}h1{font-size:clamp(23px,4.6vw,32px);lett
 .box{background:white;border:1px solid var(--line);border-radius:19px;box-shadow:0 6px 28px rgba(24,53,78,.035);overflow:hidden}
 .box + .box{margin-top:18px}.primary{background:var(--teal);color:white;padding:11px 19px;font-weight:600;gap:7px;white-space:nowrap;min-height:44px}.primary:hover:not(:disabled){background:#07695f}a.primary:hover{background:#07695f}
 .icon{width:40px;height:40px;flex:none;color:var(--teal)}.icon:hover{background:var(--soft)}
-.icons{justify-content:flex-end}.copy-link span{display:none}
+.icons{justify-content:flex-end}.copy-link span,.archive-row span{display:none}
 .tiny{width:32px;height:32px}.toolbar{padding:18px 24px;gap:10px;border-bottom:1px solid var(--line);flex-wrap:wrap}
 .crumbs{overflow:auto;gap:6px;flex-wrap:wrap;flex:1;min-width:130px}.crumbs button{font-size:14px;font-weight:600;padding:4px;max-width:100%;overflow-wrap:anywhere;text-align:left}
 .crumbs span{color:#9aabbb}.crumbs button:last-child{color:var(--teal)}.tools{display:flex;gap:6px;align-items:center}
+#archive{background:var(--soft);color:var(--teal);font-size:14px;font-weight:600;min-height:37px;padding:6px 12px;gap:6px}
+#archive:hover:not(:disabled){background:#cdeee7}#archive svg{width:18px}
 .search{background:var(--bg);display:flex;align-items:center;padding:0 10px;gap:6px;border-radius:9px;color:var(--muted)}.search svg{width:17px}
 .search input{color:var(--ink);border:0;background:none;font-size:14px;width:154px;height:37px;padding:0 3px;outline-offset:4px}
 select{border:0;background:transparent;font-size:13px;padding:6px 1px} 
@@ -47,8 +49,11 @@ dialog .spaced{padding:12px 18px}dialog strong{overflow:hidden;text-overflow:ell
 .pdfview{width:100%;min-width:0}.sheet{display:grid;place-items:start center;overflow:auto;max-height:60vh;padding:8px}.sheet canvas{background:white}
 .navigation{display:flex;align-items:center;justify-content:center;gap:12px;padding:7px;color:white;background:#24344a}.navigation button{font-size:14px;color:white;min-width:36px;padding:6px 4px}
 .navigation button:hover:not(:disabled){background:#364e68}
-#alert{position:fixed;bottom:28px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;border-radius:13px;padding:12px 20px;max-width:90%;width:max-content;z-index:5;font-size:14px;box-shadow:0 10px 40px #0002}
-@media(max-width:650px){header{height:70px}.brand{font-size:19px}.brand svg{width:32px;height:32px}.title{margin:12px 2px 20px}.toolbar{padding:12px 14px;gap:8px}.crumbs{flex-basis:100%}.tools{width:100%}.search{flex:1}.search input{min-width:0;width:100%;font-size:16px}.row{padding:13px 14px;gap:8px}.item{gap:11px}.tile{width:36px;height:40px}.inner{padding:20px}.title .primary{padding:10px 13px}dialog .spaced{gap:6px;padding:10px}.box{border-radius:15px}.title .sub{font-size:12px}.icons{gap:2px}}
+#alert{position:fixed;bottom:28px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;border-radius:13px;padding:12px 20px;max-width:90%;width:max-content;overflow-wrap:anywhere;z-index:5;font-size:14px;box-shadow:0 10px 40px #0002}
+@media(max-width:800px){
+.toolbar{padding:12px 14px;gap:8px}#archive{font-size:13px;padding:6px 9px}.tools{width:100%}.search{flex:1;min-width:0}.search input{min-width:0;width:100%;font-size:16px}
+}
+@media(max-width:650px){header{height:70px}.brand{font-size:19px}.brand svg{width:32px;height:32px}.title{margin:12px 2px 20px}.row{padding:13px 14px;gap:8px}.item{gap:11px}.tile{width:36px;height:40px}.inner{padding:20px}.title .primary{padding:10px 13px}dialog .spaced{gap:6px;padding:10px}.box{border-radius:15px}.title .sub{font-size:12px}.icons{gap:2px}}
 .identity,.actions,.account{display:flex;align-items:center;gap:10px}
 .language{display:flex;align-items:center;gap:5px;color:var(--teal);margin-left:6px;position:relative}
 .language select{font-size:14px;padding-block:8px}
@@ -70,8 +75,8 @@ header,main,footer{width:min(1080px,92%)}
 html:not(:lang(zh)){--operations:246px}
 .tablehead{font-size:13px;color:var(--muted);background:#f8fafb;border-bottom:1px solid var(--line);font-weight:600}
 .tablehead span:last-child{text-align:center}.row .desktop{display:block;color:var(--muted);font-size:14px}
-.copy-link{width:auto;padding:0 8px;gap:5px;font-size:13px}.copy-link span{display:inline}.copy-link svg{width:18px}
-.row .copy-link{margin-inline:auto}
+.copy-link,.archive-row{width:auto;padding:0 8px;gap:5px;font-size:13px}.copy-link span,.archive-row span{display:inline}.copy-link svg,.archive-row svg{width:18px}
+.row .copy-link,.archive-row{margin-inline:auto}
 .item small{display:none}.tile{width:36px;height:36px}.tile svg{width:21px;height:21px}
 }
 @media(max-width:760px){
@@ -85,7 +90,7 @@ html:not(:lang(zh)){--operations:246px}
 .home small{color:var(--teal);font-size:14px;border-left:1px solid #cfdae2;padding-left:16px}
 @media(max-width:760px){.home .brand span{display:none}.home small{border:0;padding:0}.home,header{gap:8px}.account span{max-width:68px}}
 @media(max-width:355px){.account span{max-width:40px}}
-@media(max-width:440px){#save{font-size:13px;padding:8px;gap:4px}.actions button{font-size:13px;gap:4px}.search{min-width:0}}
+@media(max-width:440px){#save{font-size:13px;padding:8px;gap:4px}.actions button{font-size:13px;gap:4px}}
 @media(max-width:360px){#save svg{display:none}.pill{font-size:12px;gap:3px}.account span{max-width:32px}.actions svg{display:none}}
 </style></head>
 <body>
@@ -120,7 +125,9 @@ html:not(:lang(zh)){--operations:246px}
 <button class="primary wide" id="send" disabled>开始上传</button>
 </section>
 <section class="box" id="browser">
-<div class="toolbar"><nav class="crumbs" id="crumbs"></nav><div class="tools">
+<div class="toolbar"><nav class="crumbs" id="crumbs"></nav>
+<button id="archive" hidden><i data-i="down"></i>打包下载当前目录</button>
+<div class="tools">
 <label class="search"><i data-i="search"></i><input type="search" placeholder="搜索当前目录" id="search" aria-label="搜索文件"></label>
 <select id="sort" aria-label="文件排序"><option value="name">按名称</option><option value="mtime">最新优先</option><option value="size">最大优先</option></select>
 <button id="refresh" class="icon tiny" title="刷新" aria-label="刷新"><i data-i="refresh"></i></button>
@@ -185,6 +192,24 @@ function full(p){return dir?dir+'/'+p:p}
 function type(f){if(f.dir)return 'folder';let ext=f.name.split('.').pop().toLowerCase();for(const [key,list] of Object.entries({image:'jpg jpeg gif png webp bmp avif',audio:'mp3 wav m4a flac oga',video:'mp4 mov webm ogv',pdf:'pdf'}))if(list.split(' ').includes(ext))return key;return 'file'}
 function link(f,view=false){return base+'/file?'+new URLSearchParams({path:full(f.name),view})}
 
+async function downloadFolder(button,path){
+ const url=base+'/archive?'+new URLSearchParams({path});
+ const name=path.split('/').pop()||state.name;
+ button.disabled=true;
+ try{
+  // Check access before handing the stream to the browser's native download manager.
+  const res=await fetch(url,{method:'HEAD'});
+  if(res.status===401||res.status===410){await load(dir);return}
+  if(!res.ok){
+   alertMsg(({403:'此分享未开放该操作',404:'文件不存在，或无法访问此路径',429:'请求较多，请稍后再试'})[res.status]||'打包失败，请刷新后重试');
+   return
+  }
+  const a=el('a');a.href=url;a.download='';a.click();
+  alertMsg('正在打包「{0}」…',name)
+ }catch{alertMsg('连接失败，请检查网络')}finally{button.disabled=false}
+}
+$('archive').onclick=()=>downloadFolder($('archive'),dir);
+
 async function copyDownload(url){
  $('alert').hidden=true;
  if(navigator.clipboard?.writeText){
@@ -244,6 +269,7 @@ async function load(path,historyMode=false){
   $('signin').hidden=!obj.accounts||!!obj.user;$('logout').hidden=!obj.authenticated;
   $('content').classList.toggle('narrow',inbox);
   $('actions').hidden=!upload;$('person').hidden=!inbox;$('browser').hidden=inbox;
+  $('archive').hidden=!obj.canArchive;
   $('uploadDir').hidden=!('webkitdirectory' in $('directory'));
   $('closeUpload').hidden=inbox;$('uploader').hidden=!inbox;
   if(!inbox) render();
@@ -271,7 +297,13 @@ function render(){
   const b=el('button','item'),tile=el('div','tile '+t),info=el('span','',f.name);
   tile.append(icon(t));info.append(el('small','',(f.dir?tr('文件夹'):size(f.size))+(f.mtime?'  ·  '+date(f.mtime):'')));b.append(tile,info);
   const actions=el('div','icons'),a=el(f.dir?'button':'a','icon');
-  if(f.dir){a.append(icon('right'));a.onclick=b.onclick=()=>load(full(f.name),true)}
+  if(f.dir){
+    const zip=el('button','icon archive-row');
+    zip.title=tr('打包下载');zip.setAttribute('aria-label',zip.title+' '+f.name);
+    zip.append(icon('down'),el('span','',zip.title));
+    zip.onclick=()=>downloadFolder(zip,full(f.name));actions.append(zip);
+    a.append(icon('right'));a.onclick=b.onclick=()=>load(full(f.name),true)
+  }
   else{
     a.href=link(f);a.download=f.name;a.append(icon('down'));
     actions.append(copyButton(a));
@@ -482,7 +514,7 @@ async function syncDirectory(){
   if(!res.ok){if([401,404,410].includes(res.status))await load(dir);return}
   const data=await res.json();
   if(current!==seq||busy||!$('uploader').hidden)return;
-  if(data.mode!==state.mode||data.accounts!==state.accounts||data.user!==state.user||data.name!==state.name||data.expires!==state.expires||data.maxMb!==state.maxMb){await load(dir);return}
+  if(data.mode!==state.mode||data.accounts!==state.accounts||data.user!==state.user||data.name!==state.name||data.expires!==state.expires||data.maxMb!==state.maxMb||data.canArchive!==state.canArchive){await load(dir);return}
   if(JSON.stringify(data.entries)!==JSON.stringify(state.entries)){state=data;render()}
  }catch{}finally{syncing=false}
 }

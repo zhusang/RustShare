@@ -1,5 +1,6 @@
 from pathlib import Path
 from urllib.parse import urljoin, unquote, urlsplit, parse_qs
+from zipfile import ZipFile
 from playwright.sync_api import sync_playwright,expect
 import json, time, os, sys, subprocess
 root=Path(__file__).resolve().parents[1]/'.work'
@@ -36,6 +37,17 @@ for _ in range(120):
     time.sleep(1)
 read,inbox,exchange,private,single=json.loads(manifest.read_text())
 errors=[]
+
+def download_folder(tab,button,name):
+    with tab.expect_download() as event:
+        button.click()
+    download=event.value
+    assert download.suggested_filename==name+'.zip'
+    with ZipFile(download.path()) as archive:
+        assert archive.testzip() is None
+        assert archive.getinfo(name+'/').is_dir()
+        assert all(path.startswith(name+'/') for path in archive.namelist())
+        return {path:archive.read(path) for path in archive.namelist()}
 
 def copy_link(tab,container,path):
     tab.context.grant_permissions(['clipboard-read','clipboard-write'])
@@ -79,6 +91,7 @@ with sync_playwright() as p:
     assert unquote(page.url)==read
     expect(page.locator('.row')).to_have_count(7)
     expect(page.locator('#crumbs')).to_have_text('All files')
+    expect(page.locator('#archive')).to_have_text('Download folder as ZIP')
     page.locator('#search').fill('风景')
     language(page,'ko')
     expect(page.locator('#search')).to_have_value('风景')
@@ -97,8 +110,14 @@ with sync_playwright() as p:
     expect(page.locator('.row .copy-link')).to_have_count(6)
     expect(page.locator('.row',has_text='活动照片').locator('.copy-link')).to_have_count(0)
     page.screenshot(path=root/'mobile.png',full_page=True)
+    photos=page.get_by_role('button',name='打包下载 活动照片')
+    assert download_folder(page,photos,'活动照片')=={'活动照片/':b''}
+    expect(page.locator('.row')).to_have_count(7)
     page.locator('#search').fill('风景')
     expect(page.locator('.row')).to_have_count(1)
+    data=download_folder(page,page.locator('#archive'),'课程资料')
+    assert data['课程资料/课程说明.txt']==b'Study' and '课程资料/活动照片/' in data
+    expect(page.locator('#search')).to_have_value('风景')
     page.locator('.item').click()
     expect(page.locator('img')).to_be_visible()
     page.wait_for_function('document.querySelector("img").naturalWidth > 0')
@@ -142,12 +161,14 @@ with sync_playwright() as p:
     dl=event.value
     assert dl.suggested_filename=='课程说明.txt' and dl.path().read_bytes()==b'Study'
     page.goto(single)
+    expect(page.locator('#archive')).to_be_hidden()
     single_link=copy_link(page,page.locator('.row'),'课程说明.txt')
     assert '/s/' in single and single_link.startswith(single+'/file?')
     assert page.request.get(single_link).body()==b'Study'
     print('OK mobile list / search / preview / download')
     page.goto(inbox)
     expect(page.locator('#picker')).to_be_visible()
+    expect(page.locator('#archive')).to_be_hidden()
     expect(page.locator('.copy-link:visible')).to_have_count(0)
     page.screenshot(path=root/'inbox.png',full_page=True)
     page.locator('#files').set_input_files([dict(name='张三.xlsx',mimeType='application/octet-stream',buffer=b'work'),dict(name='张三.xlsx',mimeType='application/octet-stream',buffer=b'work2')])
@@ -240,6 +261,7 @@ with sync_playwright() as p:
     for code,copy in [('en','Copy download link'),('ja','ダウンロードリンクをコピー'),('ko','다운로드 링크 복사')]:
         language(desktop,code)
         expect(desktop.locator('.row .copy-link').first).to_have_text(copy)
+        expect(desktop.locator('.archive-row').first).to_contain_text('ZIP')
         expect(desktop.locator('#who')).to_have_text('小林')
         desktop.screenshot(path=root/f'web-{code}.png',full_page=True)
     language(desktop,'zh-CN')
@@ -265,6 +287,11 @@ with sync_playwright() as p:
     (root/'上传样例'/'二级目录'/'内容.txt').write_text('one',encoding='utf8')
     desktop.locator('#directory').set_input_files(root/'上传样例')
     desktop.locator('#send').click()
+    expect(desktop.locator('.item',has_text='上传样例')).to_be_visible()
+    folder=download_folder(desktop,desktop.locator('#archive'),'目录测试')
+    assert folder['目录测试/工作记录 #1+&%.txt']=='一二三'.encode('utf8')
+    assert folder['目录测试/上传样例/二级目录/内容.txt']==b'one'
+    print('OK ZIP downloads / empty folder / full directory during search / nested files')
     desktop.locator('.item',has_text='上传样例').click()
     desktop.locator('.item',has_text='二级目录').click()
     expect(desktop.locator('.item',has_text='内容.txt')).to_be_visible()
@@ -276,6 +303,8 @@ with sync_playwright() as p:
     expect(page.locator('#switchAuth')).not_to_be_visible()
     login(page,'只读成员','read-test')
     expect(page.locator('#toggle')).not_to_be_visible()
+    folder=download_folder(page,page.get_by_role('button',name='打包下载 目录测试'),'目录测试')
+    assert folder['目录测试/上传样例/二级目录/内容.txt']==b'one'
     page.reload()
     expect(page.locator('#who')).to_have_text('只读成员')
     page.locator('#logout').click()

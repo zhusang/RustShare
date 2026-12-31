@@ -26,6 +26,8 @@ use std::{
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio_util::io::ReaderStream;
 
+mod archive;
+
 type ErrMsg = (StatusCode, &'static str);
 type Api<T> = Result<T, ErrMsg>;
 const SHARE_PAGE: Html<&str> = Html(include_str!("../web/index.html"));
@@ -226,6 +228,7 @@ impl Server {
             .route("/folder", post(folder))
             .route("/access", post(access).layer(DefaultBodyLimit::max(2048)))
             .route("/file", get(download))
+            .route("/archive", get(archive::download))
             .route("/upload", put(upload));
         let app = Router::new()
             .route("/", get(async || Html(include_str!("../web/home.html"))))
@@ -525,6 +528,7 @@ async fn list(
     }
     Ok(Json(
         json!({"name":s.display_name(),"mode":grant.mode,"expires":s.expires,"maxMb":s.max_mb,"entries":items,
+           "canArchive":grant.mode != Mode::Inbox && (s.folder || !query.path.is_empty()),
            "user":grant.user,"accounts":!s.accounts.is_empty(),"authenticated":grant.session.is_some()}),
     ))
 }
