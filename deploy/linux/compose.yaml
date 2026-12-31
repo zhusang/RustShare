@@ -1,6 +1,6 @@
 services:
   rustshare:
-    image: rustshare:${RUSTSHARE_VERSION:-0.4.0}
+    image: rustshare:${RUSTSHARE_VERSION:-0.4.1}
     pull_policy: never
     restart: unless-stopped
     user: "${RUSTSHARE_UID:-1000}:${RUSTSHARE_GID:-1000}"
