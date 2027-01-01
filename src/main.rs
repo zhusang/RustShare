@@ -21,6 +21,50 @@ const APP_VERSION: &str = concat!("v", env!("CARGO_PKG_VERSION"));
 #[cfg(not(target_os = "linux"))]
 const MARK: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/mark.rgba"));
 
+#[cfg(windows)]
+fn run_desktop(
+    name: &str,
+    options: eframe::NativeOptions,
+    create: eframe::AppCreator<'_>,
+) -> eframe::Result {
+    use eframe::EframePumpStatus;
+    use winit::event_loop::{ControlFlow, EventLoop};
+
+    let mut events = EventLoop::with_user_event().build()?;
+    // The external event loop only reports an exit code, including when
+    // graphics setup fails before eframe ever calls the app creator.
+    let initialized = std::cell::Cell::new(false);
+    let create: eframe::AppCreator<'_> = Box::new(|cc| {
+        let app = create(cc)?;
+        initialized.set(true);
+        Ok(app)
+    });
+    let mut app = eframe::create_native(name, options, create, &events);
+    loop {
+        match app.pump_eframe_app(&mut events, None) {
+            // eframe switches to Poll after requesting a redraw. Windows delivers
+            // WM_PAINT to visible windows, but may never send it to a hidden one.
+            // Wait for the message instead of spinning until that frame arrives.
+            EframePumpStatus::Continue(ControlFlow::Poll) => {
+                events.set_control_flow(ControlFlow::Wait)
+            }
+            EframePumpStatus::Continue(_) => {}
+            EframePumpStatus::Exit(0) if !initialized.get() => {
+                return Err(eframe::Error::AppCreation(
+                    "无法初始化桌面窗口，请检查 OpenGL 支持。".into(),
+                ));
+            }
+            EframePumpStatus::Exit(0) => return Ok(()),
+            EframePumpStatus::Exit(code) => {
+                return Err(winit::error::EventLoopError::ExitFailure(code).into());
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+use eframe::run_native as run_desktop;
+
 #[cfg(not(target_os = "linux"))]
 fn launch() -> Result<(), String> {
     let base = directories::BaseDirs::new().ok_or("无法找到应用数据目录")?;
@@ -56,7 +100,7 @@ fn launch() -> Result<(), String> {
         centered: true,
         ..Default::default()
     };
-    eframe::run_native(
+    run_desktop(
         "RustShare",
         options,
         Box::new(move |cc| {

@@ -1,7 +1,5 @@
 use crate::language::Language;
 use eframe::egui::*;
-#[cfg(windows)]
-use std::path::PathBuf;
 pub const BG: Color32 = rgb(244, 247, 249);
 pub const INK: Color32 = rgb(23, 41, 66);
 pub const GRAY: Color32 = rgb(97, 115, 138);
@@ -68,11 +66,55 @@ fn mac_fonts(fonts: &mut FontDefinitions, bold: FontFamily) {
     }
 }
 
+#[cfg(windows)]
+fn windows_fonts(fonts: &mut FontDefinitions, bold: FontFamily) {
+    use std::{path::PathBuf, sync::LazyLock};
+
+    // epaint clones owned font buffers when it creates its font faces. Borrow
+    // one process-wide copy of each system font, including across DPI changes.
+    struct Face {
+        name: &'static str,
+        bytes: Vec<u8>,
+    }
+    static FACES: LazyLock<[Vec<Face>; 2]> = LazyLock::new(|| {
+        let root =
+            PathBuf::from(std::env::var_os("WINDIR").unwrap_or("C:\\Windows".into())).join("Fonts");
+        [
+            ["msyh.ttc", "malgun.ttf", "YuGothM.ttc"],
+            ["msyhbd.ttc", "malgunbd.ttf", "YuGothB.ttc"],
+        ]
+        .map(|files| {
+            files
+                .into_iter()
+                .zip(["simsun.ttc", "gulim.ttc", "msgothic.ttc"])
+                .filter_map(|(name, fallback)| {
+                    let bytes = std::fs::read(root.join(name))
+                        .or_else(|_| std::fs::read(root.join(fallback)))
+                        .ok()?;
+                    Some(Face { name, bytes })
+                })
+                .collect()
+        })
+    });
+    for (family, faces) in [FontFamily::Proportional, bold]
+        .into_iter()
+        .zip(FACES.iter())
+    {
+        for face in faces.iter().rev() {
+            fonts
+                .font_data
+                .insert(face.name.into(), FontData::from_static(&face.bytes).into());
+            fonts
+                .families
+                .get_mut(&family)
+                .unwrap()
+                .insert(0, face.name.into());
+        }
+    }
+}
+
 pub fn init(ctx: &Context) {
     let mut fonts = FontDefinitions::default();
-    #[cfg(windows)]
-    let root =
-        PathBuf::from(std::env::var_os("WINDIR").unwrap_or("C:\\Windows".into())).join("Fonts");
     let bold = FontFamily::Name("bold".into());
     let icons = FontFamily::Name("icons".into());
     fonts.font_data.insert(
@@ -84,32 +126,7 @@ pub fn init(ctx: &Context) {
     fonts.families.insert(bold.clone(), fallback);
     // Keep all four language names and mixed-script file names readable.
     #[cfg(windows)]
-    for (family, files) in [
-        (
-            FontFamily::Proportional,
-            ["msyh.ttc", "malgun.ttf", "YuGothM.ttc"],
-        ),
-        (bold, ["msyhbd.ttc", "malgunbd.ttf", "YuGothB.ttc"]),
-    ] {
-        for (filename, fallback) in files
-            .into_iter()
-            .zip(["simsun.ttc", "gulim.ttc", "msgothic.ttc"])
-            .rev()
-        {
-            if let Ok(data) =
-                std::fs::read(root.join(filename)).or_else(|_| std::fs::read(root.join(fallback)))
-            {
-                fonts
-                    .font_data
-                    .insert(filename.into(), FontData::from_owned(data).into());
-                fonts
-                    .families
-                    .get_mut(&family)
-                    .unwrap()
-                    .insert(0, filename.into());
-            }
-        }
-    }
+    windows_fonts(&mut fonts, bold);
     #[cfg(target_os = "macos")]
     mac_fonts(&mut fonts, bold);
     ctx.set_fonts(fonts);

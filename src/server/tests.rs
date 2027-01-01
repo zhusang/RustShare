@@ -345,10 +345,7 @@ async fn archive_respects_revocation_and_releases_slots_on_disconnect() {
         store: Store::load(tmp.path().join("config")).unwrap(),
         online: Arc::new(AtomicBool::new(true)),
     };
-    site.store
-        .config
-        .write()
-        .unwrap()
+    Arc::make_mut(&mut site.store.config.write().unwrap())
         .shares
         .push(share.clone());
     let request = || {
@@ -368,7 +365,7 @@ async fn archive_respects_revocation_and_releases_slots_on_disconnect() {
     let second = request().await.unwrap();
     assert_eq!(request().await.unwrap_err(), BUSY);
     assert!(first.next().await.unwrap().unwrap().starts_with(b"PK"));
-    site.store.config.write().unwrap().shares[0].enabled = false;
+    Arc::make_mut(&mut site.store.config.write().unwrap()).shares[0].enabled = false;
     assert!(first.next().await.unwrap().is_err());
     drop(first);
     drop(second);

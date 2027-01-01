@@ -616,8 +616,9 @@ impl Desktop {
             });
     }
     fn logs(&self, ui: &mut Ui, r: Rect, lang: Language) {
-        let logs = self.db.log.lock().unwrap().events.clone();
-        if logs.is_empty() {
+        let logs = self.db.log.lock().unwrap();
+        if logs.events.is_empty() {
+            drop(logs);
             self.empty(
                 ui,
                 r,
@@ -632,10 +633,11 @@ impl Desktop {
         ScrollArea::vertical().id_salt("log").show_rows(
             &mut child,
             55.,
-            logs.len(),
+            logs.events.len(),
             |ui, range| {
-                for i in range {
-                    let e = &logs[i];
+                let visible: Vec<_> = logs.events.range(range.clone()).cloned().collect();
+                drop(logs);
+                for (i, e) in range.zip(visible) {
                     let (rect, _) =
                         ui.allocate_exact_size(vec2(ui.available_width(), 55.), Sense::hover());
                     let x = rect.left() + 14.;

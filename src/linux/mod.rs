@@ -94,7 +94,7 @@ impl Daemon<'_> {
     }
 
     fn handle(&mut self, req: Request) -> Result<String, String> {
-        let mut cfg = self.db.config.read().unwrap().clone();
+        let cfg = self.db.config.read().unwrap().clone();
         match req.command {
             Command::Status => Ok(format!(
                 "RustShare {}  {}  {}  shares={}",
@@ -129,6 +129,7 @@ impl Daemon<'_> {
                 .collect::<Vec<_>>()
                 .join("\n")),
             _ => {
+                let mut cfg = (*cfg).clone();
                 let changed = req.change(&mut cfg, &self.db.dir, &self.data)?;
                 let message = changed
                     .and_then(|id| cfg.shares.iter().find(|s| s.id == id))
@@ -233,7 +234,7 @@ pub fn run() -> Result<(), String> {
         .enable_all()
         .build()
         .map_err(|e| e.to_string())?;
-    let mut cfg = db.config.read().unwrap().clone();
+    let mut cfg = db.config.read().unwrap().as_ref().clone();
     cfg.ip = ip;
     cfg.port = port;
     let mut daemon = Daemon {

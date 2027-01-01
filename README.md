@@ -251,6 +251,8 @@ python3 deploy/package.py --build-macos
 
 可选的网页端到端测试需要 Python、Playwright、Chromium 和 FFmpeg。运行 `.\build.ps1 -BrowserTests` 会创建临时样例，并只在本机回环地址启动测试服务。普通运行不需要这些开发依赖。
 
+在有桌面的 Windows 电脑上，可运行 `python qa/windows_idle.py` 检查托盘空闲占用。脚本用当前 Cargo 工具链编译预览版，以临时配置启动本机共享，关闭窗口到托盘后验证下载、CPU 占用和到期端口释放。测试不会读取日常共享配置。
+
 - `src/gui/` 管理桌面窗口、拖放、二维码和托盘。
 - `src/language.rs` 和 `src/desktop.json` 管理桌面语言。两个网页共用 `web/language.js`，所有译文均随程序离线提供。
 - `src/startup/` 处理 Windows 注册表和 macOS 登录项。测试不修改真实启动项。

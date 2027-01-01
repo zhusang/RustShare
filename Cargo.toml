@@ -41,6 +41,7 @@ directories = "6"
 image = {version="0.25", default-features=false,features=["png"],optional=true}
 
 [target.'cfg(windows)'.dependencies]
+winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
 windows-sys = {version="0.61",features=["Win32_NetworkManagement_IpHelper","Win32_UI_WindowsAndMessaging"]}
 windows-registry = "0.6.1"
 

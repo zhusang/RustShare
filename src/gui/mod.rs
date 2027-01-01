@@ -66,6 +66,7 @@ pub struct Desktop {
     db: Shared,
     rt: tokio::runtime::Runtime,
     server: Option<Server>,
+    expiry: Option<(u64, tokio::task::JoinHandle<()>)>,
     tray: Option<Tray>,
     tray_enabled: bool,
     start_in_tray: bool,
@@ -87,6 +88,8 @@ pub struct Desktop {
 }
 
 struct Tray {
+    #[cfg(windows)]
+    window: NonZeroIsize,
     icon: TrayIcon,
     show: MenuItem,
     quit: MenuItem,
@@ -182,6 +185,8 @@ fn tray(ctx: &Context, quitting: Arc<AtomicBool>, window: Option<NonZeroIsize>) 
         }
     }));
     Some(Tray {
+        #[cfg(windows)]
+        window,
         icon: tray,
         show,
         quit,
@@ -197,6 +202,11 @@ impl Desktop {
         launch: startup::Mode,
     ) -> Self {
         style::init(ctx);
+        let repaint = ctx.clone();
+        // egui coalesces requests so a burst of transfers only needs one refresh.
+        db.on_activity.get_or_init(|| {
+            Box::new(move || repaint.request_repaint_after(Duration::from_millis(250)))
+        });
         let logo = ctx.load_texture(
             "logo",
             ColorImage::from_rgba_unmultiplied([64, 64], crate::MARK),
@@ -212,6 +222,7 @@ impl Desktop {
             db,
             rt,
             server: None,
+            expiry: None,
             tray,
             tray_enabled,
             start_in_tray: launch == startup::Mode::Tray,
@@ -255,11 +266,11 @@ impl Desktop {
             self.error = e;
         }
     }
-    fn config(&self) -> Config {
+    fn config(&self) -> Arc<Config> {
         self.db.config.read().unwrap().clone()
     }
     fn set_language(&mut self, ctx: &Context, language: Language) {
-        let mut next = self.config();
+        let mut next = (*self.config()).clone();
         if next.language == language {
             return;
         }
@@ -439,7 +450,7 @@ impl Desktop {
         self.dialog = Some(Dialog::Edit(Form::edit(s)));
     }
     fn submit(&mut self, f: &Form) -> Result<(), String> {
-        let mut cfg = self.config();
+        let mut cfg = (*self.config()).clone();
         let id = f.apply(&mut cfg, &self.db.dir, true)?;
         self.apply(cfg)?;
         self.history = false;
@@ -498,8 +509,51 @@ impl eframe::App for Desktop {
     }
 }
 impl Desktop {
+    fn schedule_expiry(&mut self, ctx: &Context, cfg: &Config) {
+        let now = state::now();
+        let next = cfg
+            .shares
+            .iter()
+            .map(|s| s.expires)
+            .filter(|&t| t > now)
+            .min();
+        if next == self.expiry.as_ref().map(|(t, _)| *t) {
+            return;
+        }
+        if let Some((_, timer)) = self.expiry.take() {
+            timer.abort();
+        }
+        let Some(deadline) = next else { return };
+        let ctx = ctx.clone();
+        #[cfg(windows)]
+        let window = self.tray.as_ref().map(|tray| tray.window);
+        let timer = self.rt.spawn(async move {
+            // Expiry is wall-clock based. Recheck it after sleep or clock changes
+            // without waking the UI until a share actually expires.
+            loop {
+                let now = std::time::UNIX_EPOCH.elapsed().unwrap_or_default();
+                let remaining = Duration::from_secs(deadline).saturating_sub(now);
+                if remaining.is_zero() {
+                    break;
+                }
+                tokio::time::sleep(remaining.min(Duration::from_secs(60))).await;
+            }
+            #[cfg(windows)]
+            if let Some(window) = window {
+                use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_PAINT};
+                // A normal redraw can be suppressed in the tray. Deliver one frame
+                // so the last expired share releases its listener there too.
+                // SAFETY: this is our root HWND and WM_PAINT takes no pointers.
+                if unsafe { PostMessageW(window.get() as _, WM_PAINT, 0, 0) } != 0 {
+                    return;
+                }
+            }
+            ctx.request_repaint();
+        });
+        self.expiry = Some((deadline, timer));
+    }
+
     fn render(&mut self, ctx: &Context) {
-        ctx.request_repaint_after(Duration::from_secs(1));
         #[cfg(feature = "preview")]
         if let Ok(path) = std::env::var("RUSTSHARE_CAPTURE") {
             let n = ctx.cumulative_frame_nr();
@@ -530,13 +584,16 @@ impl Desktop {
             ctx.request_repaint();
         }
         let cfg = self.config();
+        self.schedule_expiry(ctx, &cfg);
         #[cfg(target_os = "macos")]
-        if let Some(deadline) = self.login_deadline
-            && (Instant::now() >= deadline || state::addresses().contains(&cfg.ip))
-        {
-            self.login_deadline = None;
-            if cfg.running && cfg.shares.iter().any(Share::active) {
-                self.restore_service(&cfg);
+        if let Some(deadline) = self.login_deadline {
+            if Instant::now() >= deadline || state::addresses().contains(&cfg.ip) {
+                self.login_deadline = None;
+                if cfg.running && cfg.shares.iter().any(Share::active) {
+                    self.restore_service(&cfg);
+                }
+            } else {
+                ctx.request_repaint_after(Duration::from_secs(1));
             }
         }
         #[cfg(windows)]
@@ -592,9 +649,11 @@ impl Desktop {
         if let Some(dialog) = self.dialog.take() {
             self.dialogs(ctx, &cfg, dialog)
         }
+        let now = Instant::now();
         if let Some((msg, end)) = &self.notice
-            && *end > Instant::now()
+            && *end > now
         {
+            ctx.request_repaint_after((*end - now).max(Duration::from_millis(50)));
             let r = ctx.content_rect();
             let p = ctx.layer_painter(LayerId::new(Order::Tooltip, Id::new("toast")));
             let galley = p.layout(
@@ -609,6 +668,8 @@ impl Desktop {
             );
             p.rect_filled(block, 12, INK);
             p.galley(block.min + vec2(21., 11.), galley, W);
+        } else {
+            self.notice = None;
         }
         if self.dialog.is_none() && ctx.input(|i| !i.raw.hovered_files.is_empty()) {
             let r = ctx.content_rect().shrink(14.);
@@ -668,7 +729,7 @@ impl Desktop {
         if page != "list" && page != "qr" && page != "homepage" {
             return;
         }
-        let mut cfg = self.config();
+        let mut cfg = (*self.config()).clone();
         cfg.ip = Ipv4Addr::LOCALHOST;
         for (name, mode, life) in [
             ("项目资料", Mode::Exchange, 0),
@@ -697,7 +758,7 @@ impl Desktop {
         );
         cfg.port = self.server.as_ref().unwrap().addr.port();
         let id = cfg.shares[0].id.clone();
-        *self.db.config.write().unwrap() = cfg;
+        *self.db.config.write().unwrap() = Arc::new(cfg);
         if page == "qr" {
             self.link(Some(&id))
         } else if page == "homepage" {
@@ -749,6 +810,68 @@ mod tests {
         assert_eq!(http_url(addr, "/"), "http://192.168.0.100/");
         assert_eq!(http_url(addr, "/课程资料"), "http://192.168.0.100/课程资料");
     }
+
+    #[test]
+    fn idle_dashboard_sleeps_until_activity_or_a_deadline() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = state::Store::load(tmp.path().join("prefs")).unwrap();
+        let dir = tmp.path().join("public");
+        std::fs::create_dir(&dir).unwrap();
+        let mut cfg = Config {
+            ip: Ipv4Addr::LOCALHOST,
+            port: 0,
+            ..Default::default()
+        };
+        Form::new(vec![dir], Mode::Read, cfg.language)
+            .apply(&mut cfg, &store.dir, true)
+            .unwrap();
+        store.save(cfg.clone()).unwrap();
+        let ctx = Context::default();
+        let mut app = Desktop::new(
+            &ctx,
+            store.clone(),
+            tokio::runtime::Runtime::new().unwrap(),
+            None,
+            startup::Mode::Off,
+        );
+        let settle = |app: &mut Desktop| {
+            for _ in 0..6 {
+                render(app, &ctx, vec![], vec![]);
+            }
+            assert!(!ctx.has_requested_repaint());
+        };
+        assert!(app.server.is_some());
+        settle(&mut app);
+        assert!(app.expiry.is_none());
+        store.record(
+            &cfg.shares[0],
+            "下载",
+            "test",
+            Ipv4Addr::LOCALHOST.into(),
+            None,
+        );
+        assert!(ctx.has_requested_repaint());
+        app.history = true;
+        settle(&mut app);
+
+        app.notify("链接已复制");
+        render(&mut app, &ctx, vec![], vec![]);
+        assert!(ctx.has_requested_repaint());
+        app.notice.as_mut().unwrap().1 = Instant::now();
+        settle(&mut app);
+        assert!(app.notice.is_none());
+
+        let deadline = state::now() + 600;
+        cfg.shares[0].expires = deadline;
+        store.save(cfg.clone()).unwrap();
+        settle(&mut app);
+        assert_eq!(app.expiry.as_ref().unwrap().0, deadline);
+        cfg.shares[0].expires = state::now() - 1;
+        store.save(cfg).unwrap();
+        settle(&mut app);
+        assert!(app.expiry.is_none() && app.server.is_none());
+    }
+
     #[test]
     fn language_menu_updates_and_persists_without_changing_shares() {
         let tmp = tempfile::tempdir().unwrap();
@@ -838,7 +961,7 @@ mod tests {
         app.dialog = None;
 
         // Tray: cancels close and hides window
-        let mut cfg = app.config();
+        let mut cfg = (*app.config()).clone();
         cfg.close_action = CloseAction::Tray;
         store.save(cfg.clone()).unwrap();
         let cmds = request_close(&mut app, &ctx);

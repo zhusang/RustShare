@@ -367,8 +367,12 @@ pub struct Access {
 
 pub struct Store {
     pub dir: PathBuf,
-    pub config: RwLock<Config>,
+    // A desktop frame can keep its snapshot while an edit publishes the next
+    // configuration, without cloning all paths and accounts or holding a lock.
+    pub config: RwLock<Arc<Config>>,
     pub log: Mutex<History>,
+    #[cfg(not(target_os = "linux"))]
+    pub on_activity: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>>,
     pub access: Mutex<Access>,
     pub uploads: tokio::sync::Semaphore,
     pub archives: Arc<tokio::sync::Semaphore>,
@@ -402,8 +406,10 @@ impl Store {
         }
         Ok(Arc::new(Self {
             dir,
-            config: RwLock::new(cfg),
+            config: RwLock::new(Arc::new(cfg)),
             log: Mutex::default(),
+            #[cfg(not(target_os = "linux"))]
+            on_activity: Default::default(),
             access: Mutex::default(),
             uploads: tokio::sync::Semaphore::new(8),
             archives: Arc::new(tokio::sync::Semaphore::new(2)),
@@ -432,7 +438,7 @@ impl Store {
             let prev = credential(&old);
             cfg.running && session.expires > now() && prev.is_some() && prev == credential(&cfg)
         });
-        *old = cfg;
+        *old = Arc::new(cfg);
         Ok(())
     }
     pub fn record(
@@ -459,5 +465,10 @@ impl Store {
             user: user.unwrap_or("访客").to_owned(),
         });
         log.events.truncate(200);
+        drop(log);
+        #[cfg(not(target_os = "linux"))]
+        if let Some(wake) = self.on_activity.get() {
+            wake();
+        }
     }
 }
