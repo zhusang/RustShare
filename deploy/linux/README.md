@@ -7,7 +7,7 @@
 将下载的 ZIP 和同名 .sha256 文件放在一起，执行 `sha256sum -c 文件名.zip.sha256` 校验。解压后在含有 compose.yaml 的目录运行以下命令。示例使用普通用户创建目录。
 
 ```bash
-docker image load -i rustshare-0.4.1-linux-amd64.tar
+docker image load -i rustshare-0.4.2-linux-amd64.tar
 mkdir -p data/课程资料 data/收件箱 config
 chmod 700 config
 cp .env.example .env

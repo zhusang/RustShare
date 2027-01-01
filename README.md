@@ -1,4 +1,4 @@
-# RustShare 0.4.1
+# RustShare 0.4.2
 
 用 Windows、Mac 或 Linux 服务器在可信局域网内提供文件。访客用浏览器打开链接或扫描桌面版二维码即可取件、交件。程序使用 Rust、Axum 和 Tokio，桌面界面使用 eframe。网页和 PDF 阅读器内置，运行时无需另外安装 Web 服务。
 
@@ -212,7 +212,7 @@ Linux 安装及命令示例见 [无桌面服务器部署](deploy/linux/README.md
 
 下载名为 RustShare-Windows-x64、RustShare-macOS-Universal 或 RustShare-Linux-amd64 的构建产物，解开外层压缩包，校验其中带版本号的 ZIP。最终测试包保留 14 天。两个 slice 开头的产物是打包中间文件，保留 1 天。仓库读者可能有权限下载构建产物，请勿上传私有配置或共享数据。
 
-- Windows 在 PowerShell 里运行 `Get-FileHash -Algorithm SHA256 .\RustShare-v0.4.1-Windows-x64.zip`，与 .sha256 文件比较。
+- Windows 在 PowerShell 里运行 `Get-FileHash -Algorithm SHA256 .\RustShare-v0.4.2-Windows-x64.zip`，与 .sha256 文件比较。
 - Mac 和 Linux 在解压目录运行 `shasum -a 256 -c *.sha256` 或 `sha256sum -c *.sha256`。
 
 ### 在各平台本地构建
@@ -222,7 +222,7 @@ Linux 安装及命令示例见 [无桌面服务器部署](deploy/linux/README.md
 **Linux x64** 需要 Docker 和 Compose v2。镜像构建阶段先运行 Rust 测试。容器集成测试创建独立的 Compose 项目、临时目录和随机回环端口，测试结束后停止容器。
 
 ```bash
-docker build -t rustshare:0.4.1 .
+docker build -t rustshare:0.4.2 .
 python3 qa/docker_smoke.py
 python3 deploy/package.py --linux
 ```
@@ -247,7 +247,7 @@ python3 deploy/package.py --build-macos
 .\build.ps1
 ```
 
-脚本先运行 Rust 测试，再生成并校验 `dist\RustShare.exe` 和 `dist\history\RustShare-v0.4.1.exe`。构建时不会更改 Windows 自启或防火墙设置。也可以指定已安装的其他工具链，例如 `.\build.ps1 -Toolchain stable-x86_64-pc-windows-msvc`，MSVC 需要相应的 C++ 构建工具及 Windows SDK。
+脚本先运行 Rust 测试，再生成并校验 `dist\RustShare.exe` 和 `dist\history\RustShare-v0.4.2.exe`。构建时不会更改 Windows 自启或防火墙设置。也可以指定已安装的其他工具链，例如 `.\build.ps1 -Toolchain stable-x86_64-pc-windows-msvc`，MSVC 需要相应的 C++ 构建工具及 Windows SDK。
 
 可选的网页端到端测试需要 Python、Playwright、Chromium 和 FFmpeg。运行 `.\build.ps1 -BrowserTests` 会创建临时样例，并只在本机回环地址启动测试服务。普通运行不需要这些开发依赖。
 
